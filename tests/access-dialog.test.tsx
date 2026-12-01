@@ -19,7 +19,7 @@ function reset(){cleanup();members=structuredClone(initialMembers);calls=[];getF
  const method=options.method??'GET',body=options.body?JSON.parse(options.body):undefined;calls.push({url,method,...(body?{body}:{})});
  if(url==='/api/phone-connections'){
   if(method==='GET')return Response.json({connections:structuredClone(phoneRecords)});
-  if(body.action==='create'){phoneRecords=[{id:'synthetic-phone-id',createdAt:100,expiresAt:2000000000}];return Response.json({id:'synthetic-phone-id',token:'tbp_'+ 'A'.repeat(43),createdAt:100,expiresAt:2000000000})}
+  if(body.action==='create'){phoneRecords=[{id:'synthetic-phone-id',scope:body.scope,createdAt:100,expiresAt:2000000000}];return Response.json({id:'synthetic-phone-id',token:'tbp_'+ 'A'.repeat(43),createdAt:100,expiresAt:2000000000})}
   if(body.action==='revoke'){phoneRecords=[];return Response.json({revoked:true})}throw new Error('Unexpected phone operation');
  }
  if(url==='/api/board'){
@@ -126,6 +126,7 @@ cleanup();
 
 reset();phoneRecords=[];view=render(<AccessDialog {...props}/>);await screen.findByText('pending@example.com');
 assert.equal(calls.filter(x=>x.url==='/api/phone-connections'&&x.method==='POST').length,0);
-fireEvent.click(screen.getByRole('button',{name:'Create phone key'}));await screen.findByLabelText('Phone key');assert.match((screen.getByLabelText('Phone key') as HTMLInputElement).value,/^tbp_/);await screen.findByText(/Phone connection · syntheti/);
+assert.equal((screen.getByLabelText('Phone key access') as unknown as HTMLSelectElement).value,'read');fireEvent.click(screen.getByRole('button',{name:'Create phone key'}));await screen.findByLabelText('Phone key');assert.equal(calls.filter(x=>x.url==='/api/phone-connections'&&x.method==='POST').at(-1)!.body.scope,'read');assert.match((screen.getByLabelText('Phone key') as HTMLInputElement).value,/^tbp_/);await screen.findByText(/Read only · syntheti/);
 await act(async()=>{fireEvent.click(screen.getByRole('button',{name:/Revoke phone connection syntheti/}));});assert.equal(screen.queryByLabelText('Phone key'),null);assert.equal(phoneRecords.length,0);
-console.log('PASS phone keys require explicit owner action, show once and revoke individually');cleanup();
+fireEvent.change(screen.getByLabelText('Phone key access'),{target:{value:'full'}});fireEvent.click(screen.getByRole('button',{name:'Create phone key'}));await screen.findByText(/Full MCP · syntheti/);assert.equal(calls.filter(x=>x.url==='/api/phone-connections'&&x.method==='POST').at(-1)!.body.scope,'full');
+console.log('PASS phone keys require explicit owner action, scope selection and individual revocation');cleanup();
