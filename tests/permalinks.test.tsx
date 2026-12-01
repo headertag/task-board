@@ -13,11 +13,12 @@ const {safeReturnTo}=await import('../lib/browser-auth');
 const a={...validateTask({title:'Fictional active task'}),id:crypto.randomUUID(),revision:1,createdAt:new Date().toISOString(),updatedAt:new Date().toISOString(),archived:false};
 const b={...a,id:crypto.randomUUID(),title:'Fictional reference task',status:'Reference'};
 const trash={...a,id:crypto.randomUUID(),title:'Fictional archived task',archived:true};
-let records=[a,b,trash],calls:any[]=[],holdRead:string|null=null,releaseRead:any=null,holdWrite=false,releaseWrite:any=null;
+let records=[a,b,trash],calls:any[]=[],holdRead:string|null=null,releaseRead:any=null,holdWrite=false,releaseWrite:any=null,holdSearch:string|null=null,releaseSearch:any=null;
 (globalThis as any).fetch=async(_url:string,options:any)=>{
  const {name,args}=JSON.parse(options.body);calls.push({name,args});
  if(name==='seed_samples')return Response.json({});
  if(name==='list_tasks')return Response.json({tasks:records.filter(t=>t.archived===!!args.archived)});
+ if(name==='search_tasks'){const all=records.filter(t=>t.archived===!!args.archived&&t.title.toLowerCase().includes(args.query.toLowerCase())).map(({id,title,status,revision})=>({id,title,status,revision}));const offset=args.cursor?Number(args.cursor):0;const result=()=>Response.json({tasks:all.slice(offset,offset+1),nextCursor:offset+1<all.length?String(offset+1):null});if(holdSearch===args.query)return new Promise(resolve=>{releaseSearch=()=>resolve(result())});return result()}
  if(name==='list_comments')return Response.json({comments:[],attachments:[],nextCursor:null});
  if(name==='list_attachments')return Response.json({attachments:[]});
  if(name==='get_task'){
@@ -57,6 +58,15 @@ fireEvent.mouseDown(screen.getByRole('tab',{name:/Closed/}),{button:0,ctrlKey:fa
 fireEvent.mouseDown(screen.getByRole('tab',{name:/Active/}),{button:0,ctrlKey:false});assert.equal(screen.getByRole('button',{name:/To do/}).getAttribute('aria-pressed'),'true');
 window.matchMedia=()=>({matches:false,addEventListener(){},removeEventListener(){},addListener(){},removeListener(){}} as any);
 console.log('PASS mobile swipe, vertical gesture guard, status buttons and view reset');
+await mount();const search=screen.getByRole('searchbox',{name:'Search tasks'});fireEvent.change(search,{target:{value:'reference'}});await screen.findByRole('button',{name:/Fictional reference task/},{timeout:2000});assert.equal(screen.queryByRole('button',{name:/Fictional active task/}),null);fireEvent.click(screen.getByRole('button',{name:/Fictional reference task/}));await heading(b.title);fireEvent.click(screen.getByRole('button',{name:'Close'}));await waitFor(()=>assert.equal(screen.queryByRole('dialog'),null));fireEvent.click(screen.getByRole('button',{name:'Clear search'}));assert.ok(screen.getByRole('button',{name:/Fictional active task/}));
+fireEvent.change(search,{target:{value:'nothing matches'}});await screen.findByText('No matching tasks.',{},{timeout:2000});fireEvent.click(screen.getByRole('button',{name:'Clear search'}));assert.ok(screen.getByRole('button',{name:/Fictional active task/}));
+console.log('PASS search typing, opening, no matches and clearing restores board');
+await mount();const searchAgain=screen.getByRole('searchbox',{name:'Search tasks'});fireEvent.change(searchAgain,{target:{value:'Fictional'}});await screen.findByRole('button',{name:'Load more results'},{timeout:2000});fireEvent.click(screen.getByRole('button',{name:'Load more results'}));await screen.findByRole('button',{name:/Fictional reference task/});
+holdSearch='active';fireEvent.change(searchAgain,{target:{value:'active'}});await waitFor(()=>assert.ok(releaseSearch),{timeout:2000});fireEvent.change(searchAgain,{target:{value:'reference'}});await screen.findByRole('button',{name:/Fictional reference task/},{timeout:2000});await act(async()=>releaseSearch());assert.equal(screen.queryByRole('button',{name:/Fictional active task/}),null);holdSearch=null;
+fireEvent.click(screen.getByRole('button',{name:/Fictional reference task/}));await heading(b.title);fireEvent.click(screen.getByRole('button',{name:'Edit task'}));fireEvent.change(screen.getByLabelText('Title'),{target:{value:'Unsaved search draft'}});fireEvent.change(searchAgain,{target:{value:''}});assert.equal((screen.getByLabelText('Title') as HTMLInputElement).value,'Unsaved search draft');window.confirm=()=>true;fireEvent.click(screen.getByRole('button',{name:'Close'}));
+console.log('PASS search pagination, stale response suppression and preservation of unsaved draft');
+
+
 
 await mount(taskPath(b.id),false);await heading(b.title);
 assert.ok(calls.some(c=>c.name==='get_task'&&c.args.id===b.id));

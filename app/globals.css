@@ -97,6 +97,7 @@ button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px soli
 .workspace-heading{display:flex;align-items:center;justify-content:space-between;margin-bottom:22px;gap:16px}
 .workspace h2{font-size:22px;letter-spacing:-.6px;font-weight:550;color:#eee8df;margin:0 0 8px}
 .workspace-heading p{font-size:11px;color:#ba8b59;margin:0}
+.task-search{margin:0 0 16px;max-width:600px}.task-search label{display:block;color:#e7bf8e;font-size:13px;margin-bottom:6px}.task-search>div{display:flex;gap:8px}.task-search input{min-width:0;flex:1;min-height:44px;background:#160e07;color:#eee8df;border:1px solid #79502a;border-radius:5px;padding:9px 12px}.task-search input:focus-visible{outline:2px solid #ffae50;outline-offset:2px}.search-results .trash-row span{display:inline}.search-results{margin-bottom:12px}
 .view-tabs{display:flex!important;flex-wrap:wrap;align-items:center;gap:6px;background:transparent!important;border-bottom:1px solid #4b3017;border-radius:0!important;padding:0 0 12px!important;margin-bottom:18px;width:100%;justify-content:flex-start!important;height:auto!important}
 .view-tabs button{flex:0 0 auto;width:auto;height:auto;min-width:44px;max-width:100%;min-height:40px;padding:8px 13px;border:1px solid transparent;border-radius:4px;font-size:12px;font-weight:400;color:#bf9260}
 .view-tabs button:hover{background:#211509;color:#f3c28a}

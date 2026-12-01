@@ -18,6 +18,54 @@ export class BoardService {
 constructor(private db:D1Database,private owner:string,private images?:R2Bucket){if(!owner)throw new AppError(401,'sign_in_required','Sign in to access your tasks')}
 get activity(){return new ActivityService(this.db,this.owner,this.images,id=>this.get(id))}
 async list(archived=false){const r=await this.db.prepare('SELECT payload FROM tasks WHERE owner=? AND archived=? ORDER BY updated_at DESC').bind(this.owner,archived?1:0).all();return r.results.map(parse)}
+async search(query:string, archived=false, limit=5, cursor:string|null=null) {
+  const terms=query.trim().split(/\s+/u).filter(Boolean);
+  const signature=await hash(JSON.stringify([this.owner,terms,archived]));
+  let after='';
+  if(cursor) {
+    try {
+      const c=JSON.parse(atob(cursor.replaceAll('-','+').replaceAll('_','/')));
+      if(c.v!==1||c.signature!==signature||!idSchema.safeParse(c.after).success)throw 0;
+      after=c.after;
+    } catch { throw new AppError(400,'invalid_cursor','Invalid search cursor'); }
+  }
+  // GLOB character classes match Unicode simple case without returning descriptions to the worker.
+  const escape=(c:string)=>c==='['?'[[]':c===']'?'[]]':c==='*'?'[*]':c==='?'?'[?]':c;
+  const pattern=(term:string)=>'*'+Array.from(term,c=>{
+    const lo=c.toLowerCase(),up=c.toUpperCase();
+    return Array.from(lo).length===1&&Array.from(up).length===1&&lo!==up&&!/[\[\]*?]/u.test(lo+up)
+      ? `[${lo}${up}]` : escape(c);
+  }).join('')+'*';
+  const fields=['title','nextAction','blocker','evidenceNote'];
+  const conditions=terms.map(()=>`(${fields.map(f=>`COALESCE(json_extract(payload,'$.${f}'),'') GLOB ?`).join(' OR ')})`);
+  const sql=`SELECT id,status,revision,substr(json_extract(payload,'$.title'),1,80) AS title FROM tasks WHERE owner=? AND archived=? AND id>? ${conditions.map(c=>'AND '+c).join(' ')} ORDER BY id LIMIT ?`;
+  const args:any[]=[this.owner,archived?1:0,after];
+  for(const term of terms)for(const _ of fields)args.push(pattern(term));
+  args.push(limit+1);
+  const rows=(await this.db.prepare(sql).bind(...args).all<{id:string,status:string,title:string,revision:number}>()).results;
+  const tasks=rows.slice(0,limit).map(({id,title,status,revision})=>({id,title,status,revision}));
+  const nextCursor=rows.length>limit
+    ? btoa(JSON.stringify({v:1,signature,after:tasks.at(-1)!.id})).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'')
+    : null;
+  return {tasks,nextCursor};
+}
+async compact(id:string) {
+  idSchema.parse(id);
+  const fields=['title','category','nextAction','blocker','evidenceNote'] as const;
+  const select=fields.flatMap(f=>{
+    const n=f==='title'?80:f==='category'?60:120;
+    return [`substr(COALESCE(json_extract(payload,'$.${f}'),''),1,${n}) AS ${f}`,
+      `length(COALESCE(json_extract(payload,'$.${f}'),''))>${n} AS ${f}Truncated`];
+  });
+  const row=await this.db.prepare(`SELECT id,revision,status,archived,json_extract(payload,'$.attention') AS attention,json_extract(payload,'$.dueDate') AS dueDate,json_extract(payload,'$.dueTime') AS dueTime,json_extract(payload,'$.timezone') AS timezone,COALESCE(json_array_length(payload,'$.checklist'),0) AS checklistCount,${select.join(',')} FROM tasks WHERE owner=? AND id=?`).bind(this.owner,id).first<any>();
+  if(!row)throw new AppError(404,'not_found','Task not found');
+  const task:any={id:row.id,revision:row.revision,status:row.status,archived:!!row.archived,
+    attention:row.attention,dueDate:row.dueDate,dueTime:row.dueTime,timezone:row.timezone,checklistCount:row.checklistCount};
+  const truncated:any={};
+  for(const f of fields){task[f]=row[f];truncated[f]=!!row[f+'Truncated'];}
+  return {task,truncated,omitted:['history','comments','attachments','checklist items','other task fields']};
+}
+
 async get(id:string){idSchema.parse(id);const r=await this.db.prepare('SELECT payload FROM tasks WHERE owner=? AND id=?').bind(this.owner,id).first();if(!r)throw new AppError(404,'not_found','Task not found');return parse(r)}
 async history(id:string){await this.get(id);const r=await this.db.prepare('SELECT action,before_json,after_json,created_at FROM task_events WHERE owner=? AND task_id=? ORDER BY created_at DESC LIMIT 100').bind(this.owner,id).all<any>();return r.results.map(x=>({action:x.action,before:x.before_json?JSON.parse(x.before_json):null,after:JSON.parse(x.after_json),createdAt:x.created_at}))}
 async replay(key:string,fingerprint:string){const r=await this.db.prepare('SELECT fingerprint,after_json FROM task_events WHERE owner=? AND request_key=?').bind(this.owner,key).first<any>();if(!r)return null;if(r.fingerprint!==fingerprint)throw new AppError(409,'idempotency_conflict','This request key was already used for different input');return taskSchema.parse(JSON.parse(r.after_json))}

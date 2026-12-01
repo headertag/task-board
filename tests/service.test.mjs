@@ -171,3 +171,23 @@ const commentResults=await Promise.allSettled(commentsRace.map(args=>commentsSer
 assert.equal(commentResults.filter(x=>x.status==='fulfilled').length,1);assert.equal(commentResults.filter(x=>x.status==='rejected'&&x.reason.code==='comment_capacity').length,1);
 const commentWinner=commentResults.findIndex(x=>x.status==='fulfilled');assert.deepEqual(await commentsService.activity.mutate('add',commentsRace[commentWinner]),commentResults[commentWinner].value);
 console.log('PASS live capacity race, explicit errors, retry receipts and untruncated owner-scoped task reads');
+
+// Search reads compact projected fields, with deterministic owner-bound cursors.
+const searchOwner=new BoardService(db,'search-synthetic'),searchOther=new BoardService(db,'search-other');
+for(let i=0;i<13;i++)await searchOwner.mutate('create',{requestKey:'search-synthetic-'+i,task:{title:`Synthetic ${i} ÉCOLE`,nextAction:'Find a blue widget',evidenceNote:'private description never returned'}});
+await searchOther.mutate('create',{requestKey:'search-foreign-001',task:{title:'Synthetic foreign ÉCOLE',nextAction:'blue widget'}});
+let searchPage=await execute(searchOwner,'search_tasks',{query:'école WIDGET',limit:5}),searchIds=[];
+assert.equal(searchPage.tasks.length,5);assert.deepEqual(Object.keys(searchPage.tasks[0]).sort(),['id','revision','status','title']);
+const firstCursor=searchPage.nextCursor;while(true){searchIds.push(...searchPage.tasks.map(t=>t.id));if(!searchPage.nextCursor)break;searchPage=await execute(searchOwner,'search_tasks',{query:'école WIDGET',limit:5,cursor:searchPage.nextCursor})}
+assert.equal(searchIds.length,13);assert.equal(new Set(searchIds).size,13);assert.deepEqual(searchIds,[...searchIds].sort());
+await assert.rejects(()=>execute(searchOther,'search_tasks',{query:'école WIDGET',cursor:firstCursor}),e=>e.code==='invalid_cursor');
+await assert.rejects(()=>execute(searchOwner,'search_tasks',{query:'changed',cursor:firstCursor}),e=>e.code==='invalid_cursor');
+assert.equal((await execute(searchOwner,'search_tasks',{query:'   '})).tasks.length,5);
+assert.equal((await execute(searchOwner,'search_tasks',{query:'no-such-synthetic'})).tasks.length,0);
+const noHistoryDb={...db,prepare:q=>{assert.ok(!/task_events/i.test(q),'compact lookup must not read history');return db.prepare(q)}};const compactOnly=await execute(new BoardService(noHistoryDb,'search-synthetic'),'get_task',{id:searchIds[0],view:'compact'});assert.ok(!('history' in compactOnly));await assert.rejects(()=>execute(new BoardService(noHistoryDb,'search-other'),'get_task',{id:searchIds[0],view:'compact'}),e=>e.code==='not_found');
+assert.equal((await execute(searchOwner,'search_tasks',{query:'[?*]'})).tasks.length,0);
+const searchTrash=await searchOwner.get(searchIds[0]);await searchOwner.mutate('archive',{id:searchTrash.id,expectedRevision:searchTrash.revision,requestKey:'search-archive-001'});
+assert.equal((await execute(searchOwner,'search_tasks',{query:'école',archived:true})).tasks[0].id,searchTrash.id);
+assert.ok(!(await execute(searchOwner,'search_tasks',{query:'école',limit:10})).tasks.some(t=>t.id===searchTrash.id));
+await assert.rejects(()=>execute(searchOwner,'search_tasks',{query:'',limit:11}));
+console.log('PASS compact Unicode simple-case multi-term search, browse, pagination, cursor scope, escaped patterns, Trash and isolation');
