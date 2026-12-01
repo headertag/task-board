@@ -16,4 +16,18 @@ test('concurrent task and comment creates stop atomically at capacity in workerd
  const task=await (await request('comment-race-owner','create_task',{task:{title:'Synthetic comment task'},requestKey:'runtime-comment-task'})).json();
  await db.prepare("WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<4999) INSERT INTO comments(owner,id,task_id,payload,revision,last_mutation) SELECT 'comment-race-owner','fixture-'||n,?,'{}',1,'fixture' FROM seq").bind(task.task.id).run();
  const comments=[0,1].map(i=>request('comment-race-owner','add_comment',{taskId:task.task.id,body:'Synthetic comment '+i,requestKey:'runtime-comment-race-'+i}));const commentResults=await Promise.all(comments);assert.deepEqual(commentResults.map(r=>r.status).sort(),[200,409]);assert.equal((await commentResults.find(r=>r.status===409).json()).error,'comment_capacity');assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM comments WHERE owner='comment-race-owner'").first()).n,5000);
+ // Exercise the exact D1/workerd path with terms longer than the deployed GLOB ceiling.
+ const records=Array.from({length:55},(_,i)=>{
+  const id=`00000000-0000-4000-8000-${String(i).padStart(12,'0')}`;
+  const payload=JSON.stringify({id,title:`Synthetic record ${i}`,nextAction:i%4===0?'Extraordinary-longword Straße literal []?*_% 漢字':'not a match',evidenceNote:i%4===0?'SECONDTERM '+ 'z'.repeat(200):''});
+  return db.prepare('INSERT INTO tasks(owner,id,payload,status,archived,revision,updated_at,last_mutation) VALUES(?,?,?,?,0,1,?,?)').bind('search-runtime-owner',id,payload,'ToDo','2026-01-01','fixture');
+ });
+ for(let i=0;i<records.length;i+=25)await db.batch(records.slice(i,i+25));
+ for(const query of ['zzx-no-matching-task-93','zzxnomatchingtask','z'.repeat(25),'z'.repeat(200),'EXTRAORDINARY-LONGWORD secondterm','STRASSE []?*_% 漢字']){
+  let cursor=null,ids=[];
+  do{const response=await request('search-runtime-owner','search_tasks',{query,limit:5,cursor});assert.equal(response.status,200,query);const page=await response.json();ids.push(...page.tasks.map(t=>t.id));cursor=page.nextCursor}while(cursor);
+  const count=query.startsWith('zzx')?0:14;assert.equal(ids.length,count,query);assert.equal(new Set(ids).size,count);assert.deepEqual(ids,[...ids].sort());
+ }
+ const isolated=await (await request('other-owner','search_tasks',{query:'extraordinary-longword'})).json();assert.deepEqual(isolated.tasks,[]);
+
 });

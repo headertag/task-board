@@ -29,22 +29,31 @@ async search(query:string, archived=false, limit=5, cursor:string|null=null) {
       after=c.after;
     } catch { throw new AppError(400,'invalid_cursor','Invalid search cursor'); }
   }
-  // GLOB character classes match Unicode simple case without returning descriptions to the worker.
-  const escape=(c:string)=>c==='['?'[[]':c===']'?'[]]':c==='*'?'[*]':c==='?'?'[?]':c;
-  const pattern=(term:string)=>'*'+Array.from(term,c=>{
-    const lo=c.toLowerCase(),up=c.toUpperCase();
-    return Array.from(lo).length===1&&Array.from(up).length===1&&lo!==up&&!/[\[\]*?]/u.test(lo+up)
-      ? `[${lo}${up}]` : escape(c);
-  }).join('')+'*';
-  const fields=['title','nextAction','blocker','evidenceNote'];
-  const conditions=terms.map(()=>`(${fields.map(f=>`COALESCE(json_extract(payload,'$.${f}'),'') GLOB ?`).join(' OR ')})`);
-  const sql=`SELECT id,status,revision,substr(json_extract(payload,'$.title'),1,80) AS title FROM tasks WHERE owner=? AND archived=? AND id>? ${conditions.map(c=>'AND '+c).join(' ')} ORDER BY id LIMIT ?`;
-  const args:any[]=[this.owner,archived?1:0,after];
-  for(const term of terms)for(const _ of fields)args.push(pattern(term));
-  args.push(limit+1);
-  const rows=(await this.db.prepare(sql).bind(...args).all<{id:string,status:string,title:string,revision:number}>()).results;
-  const tasks=rows.slice(0,limit).map(({id,title,status,revision})=>({id,title,status,revision}));
-  const nextCursor=rows.length>limit
+  // Scan only searchable projections in small, owner-scoped batches. SQLite's
+  // production pattern limit is too small for expanded case-insensitive GLOBs.
+  // Matching applies the same Unicode case folding to terms and fields.
+  const fold=(value:string)=>value.toUpperCase().toLowerCase().replaceAll('ς','σ');
+  const foldedTerms=terms.map(fold);
+  const fields=foldedTerms.length
+    ? ",COALESCE(json_extract(payload,'$.nextAction'),'') AS nextAction,COALESCE(json_extract(payload,'$.blocker'),'') AS blocker,COALESCE(json_extract(payload,'$.evidenceNote'),'') AS evidenceNote"
+    : ",'' AS nextAction,'' AS blocker,'' AS evidenceNote";
+  const sql=`SELECT id,status,revision,COALESCE(json_extract(payload,'$.title'),'') AS title${fields} FROM tasks WHERE owner=? AND archived=? AND id>? ORDER BY id LIMIT ?`;
+  type SearchRow={id:string,status:string,revision:number,title:string,nextAction:string,blocker:string,evidenceNote:string};
+  const matches:SearchRow[]=[];
+  const batchSize=25;
+  let position=after;
+  for(;;){
+    const rows=(await this.db.prepare(sql).bind(this.owner,archived?1:0,position,batchSize).all<SearchRow>()).results;
+    for(const row of rows){
+      const searchable=[row.title,row.nextAction,row.blocker,row.evidenceNote].map(fold);
+      if(foldedTerms.every(term=>searchable.some(value=>value.includes(term))))matches.push(row);
+      if(matches.length>limit)break;
+    }
+    if(matches.length>limit||rows.length<batchSize)break;
+    position=rows[rows.length-1].id;
+  }
+  const tasks=matches.slice(0,limit).map(({id,title,status,revision})=>({id,title:Array.from(title).slice(0,80).join(''),status,revision}));
+  const nextCursor=matches.length>limit
     ? btoa(JSON.stringify({v:1,signature,after:tasks.at(-1)!.id})).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'')
     : null;
   return {tasks,nextCursor};

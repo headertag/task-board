@@ -964,6 +964,14 @@ test('explicit full phone grants retain owner isolation, normal operations, free
  assert.equal((await rpcCall('search_tasks',{query:''},read)).status,400);console.log(`Synthetic maximum measured search envelope: ${maxWire} bytes; compact detail envelope: ${new TextEncoder().encode(compactWire).length} bytes`);
 
  let task=(await rpcValue(await rpcCall('create_task',{task:{title:'Synthetic full phone task'},requestKey:'phone-full-create'},full))).task;
+ for(const query of ['zzx-no-matching-task-93','zzxnomatchingtask','z'.repeat(25)]){
+  const rpcResult=await rpcValue(await rpcCall('search_tasks',{query,limit:10},full));assert.deepEqual(rpcResult.tasks,[]);
+  const web=await apiCall('search_tasks',{query,limit:10},browser);assert.equal(web.status,200);assert.deepEqual((await web.json()).tasks,[]);
+ }
+ const astral='😀'.repeat(200);assert.deepEqual((await rpcValue(await rpcCall('search_tasks',{query:astral},full))).tasks,[]);assert.equal((await apiCall('search_tasks',{query:astral},browser)).status,200);const over=astral+'😀';assert.equal((await (await rpcCall('search_tasks',{query:over},full)).json()).result.isError,true);assert.equal((await apiCall('search_tasks',{query:over},browser)).status,400);
+ const webMatch=await (await apiCall('search_tasks',{query:'FULL phone synthetic',limit:10},browser)).json();assert.ok(webMatch.tasks.some(t=>t.id===task.id));
+ const rpcMatch=await rpcValue(await rpcCall('search_tasks',{query:'FULL phone synthetic',limit:10},full));assert.ok(rpcMatch.tasks.some(t=>t.id===task.id));
+
  task=(await rpcValue(await rpcCall('update_task',{id:task.id,expectedRevision:task.revision,patch:{title:'Synthetic phone update'},requestKey:'phone-full-update'},full))).task;
  const checked=await rpcValue(await rpcCall('edit_checklist',{id:task.id,expectedRevision:task.revision,action:'add',itemId:crypto.randomUUID(),text:'Synthetic item',requestKey:'phone-full-checklist'},full));task={...task,revision:checked.revision};
  let comment=(await rpcValue(await rpcCall('add_comment',{taskId:task.id,body:'Synthetic phone comment',requestKey:'phone-full-comment'},full))).comment;
