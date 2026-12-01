@@ -9,8 +9,9 @@ async function mcp(method,params={},h=headers){const r=await fetch(url+'/mcp',{m
 assert.equal((await rest('list_tasks',{}, {'content-type':'application/json'})).status,401);
 assert.equal((await mcp('tools/call',{name:'list_tasks',arguments:{}},{'content-type':'application/json'})).status,401);
 let discovery=await mcp('tools/list',{}, {'content-type':'application/json'});assert.equal(discovery.status,401);
-discovery=await mcp('tools/list');assert.equal(discovery.status,200);assert.equal(discovery.data.result.tools.length,24,'Primary credentials need an approved custom write scope');
-const readDiscovery=await mcp('tools/list',{},readHeaders);assert.equal(readDiscovery.status,200);assert.equal(readDiscovery.data.result.tools.length,9);assert.ok(!readDiscovery.data.result.tools.some(tool=>tool.name==='create_task'));
+discovery=await mcp('tools/list');assert.equal(discovery.status,200);assert.equal(discovery.data.result.tools.length,25,'Primary credentials need an approved custom write scope');
+assert.ok(discovery.data.result.tools.some(tool=>tool.name==='search_tasks'));
+const readDiscovery=await mcp('tools/list',{},readHeaders);assert.equal(readDiscovery.status,200);assert.equal(readDiscovery.data.result.tools.length,13);assert.ok(!readDiscovery.data.result.tools.some(tool=>tool.name==='create_task'));
 assert.equal((await mcp('initialize')).data.result.serverInfo.name,'yet-another-task-board');
 assert.equal((await rest('list_tasks',{}, {...headers,origin:'https://evil.invalid'})).status,403);
 for(const custom of [headers,otherHeaders]){for(const archived of [false,true]){const initial=await rest('list_tasks',{archived},custom);assert.equal(initial.status,200);assert.equal(initial.data.tasks.length,0,'Use dedicated empty synthetic owners for this suite');}}

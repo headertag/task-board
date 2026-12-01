@@ -778,7 +778,7 @@ test('web/MCP checklist and file parity: real sessions, discovery, retries, down
   const names=(await (await mcp.POST(rpcRequest('tools/list',null,headers))).json()).result.tools.map(t=>t.name);
   for(const name of ['edit_checklist','upload_attachment','list_attachments','get_attachment'])assert.ok(names.includes(name));
   const initialized=(await (await mcp.POST(rpcRequest('initialize',null,headers))).json()).result;
-  assert.equal(initialized.serverInfo.version,'1.4.4');
+  assert.equal(initialized.serverInfo.version,'1.4.5');
   let task=(await rpcValue(await rpcCall('create_task',{task:{title:'Synthetic parity test'},requestKey:'parity-create-task'},headers))).task;
   const itemId=crypto.randomUUID();
   for(const [index,edit] of [{action:'add',text:'Film'},{action:'update',text:'Renamed film'},{action:'update',checked:true},{action:'update',checked:false},{action:'remove'}].entries()){
@@ -928,7 +928,7 @@ test('owner-created phone key permits only two MCP tools, is isolated, expires a
  const phone=bearer(grant.token),tools=await (await mcp.POST(rpcRequest('tools/list',null,phone))).json();assert.deepEqual(tools.result.tools.map(t=>t.name),['get_task','list_tasks'].sort((a,b)=>['list_tasks','get_task'].indexOf(a)-['list_tasks','get_task'].indexOf(b)));
  const listed=await rpcValue(await rpcCall('list_tasks',{},phone));assert.ok(listed.tasks.some(t=>t.id===taskA.id));assert.equal((await rpcValue(await rpcCall('get_task',{id:taskA.id},phone))).task.id,taskA.id);
  const other=await (await rpcCall('get_task',{id:taskB.id},phone)).json();assert.equal(other.result.isError,true);assert.equal(other.result.structuredContent.error,'not_found');
- for(const name of ['export_backup_page','list_comments','get_attachment','create_task','update_task']){const r=await rpcCall(name,{},phone);assert.equal(r.status,400);assert.equal((await r.json()).error.code,-32602)}
+ for(const name of ['search_tasks','export_backup_page','list_comments','get_attachment','create_task','update_task']){const r=await rpcCall(name,{},phone);assert.equal(r.status,400);assert.equal((await r.json()).error.code,-32602)}
  await denied(await apiCall('list_tasks',{},phone),401);await denied(await phoneRoute.GET(request('/api/phone-connections',undefined,phone,'GET')),401);
  const listedGrants=await (await phoneRoute.GET(request('/api/phone-connections',undefined,browser,'GET'))).json();assert.ok(listedGrants.connections.some(c=>c.id===grant.id));assert.ok(!JSON.stringify(listedGrants).includes(grant.token));
  const badWithCookie={...browser,authorization:'Bearer tbp_invalid'};await denied(await mcp.POST(rpcRequest('tools/list',null,badWithCookie)),401);
@@ -949,9 +949,20 @@ test('explicit full phone grants retain owner isolation, normal operations, free
  const invalid=await route.POST(request('/api/phone-connections',{action:'create',scope:'admin'},browser));assert.equal(invalid.status,400);
  const issued=await (await route.POST(request('/api/phone-connections',{action:'create',scope:'full'},browser))).json();assert.equal(issued.scope,'full');const full=bearer(issued.token),read=bearer(old.token);
  const names=(await (await mcp.POST(rpcRequest('tools/list',null,full))).json()).result.tools.map(t=>t.name);
- for(const name of ['list_tasks','get_task','create_task','update_task','complete_task','archive_task','restore_task','edit_checklist','add_comment','edit_comment','upload_attachment','get_attachment','export_tasks','export_backup_page','export_migration_page','preview_import','import_tasks','list_snapshots','get_snapshot'])assert.ok(names.includes(name),name);
+ for(const name of ['list_tasks','search_tasks','get_task','create_task','update_task','complete_task','archive_task','restore_task','edit_checklist','add_comment','edit_comment','upload_attachment','get_attachment','export_tasks','export_backup_page','export_migration_page','preview_import','import_tasks','list_snapshots','get_snapshot'])assert.ok(names.includes(name),name);
  assert.deepEqual((await (await mcp.POST(rpcRequest('tools/list',null,read))).json()).result.tools.map(t=>t.name),['list_tasks','get_task']);
  const legacy=await rpcCall('create_task',{task:{title:'Synthetic denied'},requestKey:'phone-read-denied'},read);assert.equal(legacy.status,400);
+ // Synthetic escaped titles and long revisions exercise actual JSON-RPC bytes and continuation.
+ for(let i=0;i<12;i++)await rpcValue(await rpcCall('create_task',{task:{title:'SEARCHWIRE '+String(i).padStart(2,'0')+'\u0001'.repeat(80)+'😀'.repeat(25),nextAction:'DESCRIPTIONMATCH '+'\u0001'.repeat(500),evidenceNote:'\u0001'.repeat(500)},requestKey:'search-wire-create-'+i},full));
+ let page=await rpcCall('search_tasks',{query:'searchwire descriptionmatch',limit:10},full);let wire=await page.text();let maxWire=new TextEncoder().encode(wire).length;assert.ok(maxWire<=8192);let hits=JSON.parse(JSON.parse(wire).result.content[0].text);assert.equal(hits.tasks.length,10);assert.ok(hits.tasks.every(t=>t.revision===1));const first=hits.tasks[0];
+ page=await rpcCall('search_tasks',{query:'searchwire descriptionmatch',limit:10,cursor:hits.nextCursor},full);wire=await page.text();maxWire=Math.max(maxWire,new TextEncoder().encode(wire).length);hits=JSON.parse(JSON.parse(wire).result.content[0].text);assert.equal(hits.tasks.length,2);assert.equal(hits.nextCursor,null);assert.ok(maxWire<=8192);
+ let rev=first.revision;for(let i=0;i<25;i++){const changed=await rpcValue(await rpcCall('update_task',{id:first.id,expectedRevision:rev,patch:{category:'\u0001'.repeat(80),nextAction:'\u0001'.repeat(1200)+i,blocker:'\u0001'.repeat(1200),evidenceNote:'\u0001'.repeat(3000)},requestKey:'search-wire-update-'+i},full));rev=changed.task.revision}
+ const compactResponse=await rpcCall('get_task',{id:first.id},full);const compactWire=await compactResponse.text();assert.ok(new TextEncoder().encode(compactWire).length<=8192);const compact=JSON.parse(JSON.parse(compactWire).result.content[0].text);assert.equal(compact.task.revision,26);assert.equal(compact.truncated.nextAction,true);assert.equal(compact.truncated.evidenceNote,true);assert.ok(!('history' in compact));assert.ok(compact.omitted.includes('history'));
+ const explicit=await rpcValue(await rpcCall('get_task',{id:first.id,view:'full'},full));assert.equal(explicit.history.length,26);const oldView=await rpcValue(await rpcCall('get_task',{id:first.id},read));assert.equal(oldView.history.length,26);
+ const browserFull=await (await apiCall('get_task',{id:first.id},browser)).json();assert.equal(browserFull.history.length,26);const browserCompact=await (await apiCall('get_task',{id:first.id,view:'compact'},browser)).json();assert.ok(!('history' in browserCompact));
+ const browserSearch=await (await apiCall('search_tasks',{query:'searchwire',limit:10},browser)).json();assert.ok(browserSearch.tasks.some(t=>t.id===first.id));
+ assert.equal((await rpcCall('search_tasks',{query:''},read)).status,400);console.log(`Synthetic maximum measured search envelope: ${maxWire} bytes; compact detail envelope: ${new TextEncoder().encode(compactWire).length} bytes`);
+
  let task=(await rpcValue(await rpcCall('create_task',{task:{title:'Synthetic full phone task'},requestKey:'phone-full-create'},full))).task;
  task=(await rpcValue(await rpcCall('update_task',{id:task.id,expectedRevision:task.revision,patch:{title:'Synthetic phone update'},requestKey:'phone-full-update'},full))).task;
  const checked=await rpcValue(await rpcCall('edit_checklist',{id:task.id,expectedRevision:task.revision,action:'add',itemId:crypto.randomUUID(),text:'Synthetic item',requestKey:'phone-full-checklist'},full));task={...task,revision:checked.revision};

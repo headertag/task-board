@@ -195,6 +195,8 @@ test('pinned member rejects replacement WorkOS/provider IDs and a changed verifi
 
 test('read membership caps browser, registered-write and consented dynamic MCP rights; explicit client-read and freeze cap write members', async () => {
   await allow('member@example.com', 'read'); const cookie = { ...await session('user_member'), origin }; assert.equal((await memberAccess()).status, 200);
+  const memberSearch=await api('search_tasks',{query:'',limit:10},cookie);assert.equal(memberSearch.status,200);assert.ok((await memberSearch.json()).tasks.some(item=>item.id===task.id));
+  const memberMcp=await rpc('tools/call',{name:'search_tasks',arguments:{query:'',limit:10}});assert.equal(memberMcp.status,200);assert.ok(JSON.parse((await memberMcp.json()).result.content[0].text).tasks.some(item=>item.id===task.id));
   const create = { task: { title: 'Fictional rejected member mutation' }, requestKey: 'fictional-member-write' };
   await denied(await api('create_task', create, cookie), 403, 'permission_denied');
   for (const claims of [{}, { client_id: 'fictional-write-client', scope: 'openid profile email tasks:write' }]) await denied(await rpc('tools/call', { name: 'create_task', arguments: create }, 'user_member', claims), 403, 'permission_denied');
