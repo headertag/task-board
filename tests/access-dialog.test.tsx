@@ -12,10 +12,16 @@ const {AccessDialog}=await import('../app/access-dialog');const {default:Board}=
 const initialMembers=[{email:'owner@example.com',access:'write',active:true,bound:true,bootstrap:true},{email:'pending@example.com',access:'read',active:true,bound:false},{email:'verified@example.com',access:'write',active:true,bound:true}];
 const task={...validateTask({title:'Guarded task'}),id:crypto.randomUUID(),revision:1,createdAt:new Date().toISOString(),updatedAt:new Date().toISOString(),archived:false};
 let members:any[]=[],calls:{url:string,method:string,body?:any}[]=[],getFailure=false,postFailure=false,loseReply=false,holdGet=false,holdPost=false,resolveGet:(()=>void)|null=null,resolvePost:(()=>void)|null=null,closed=0;
+let phoneRecords:any[]=[];
 const returnFocus={current:document.getElementById('return')},props={open:true,canManageAccess:true,canWrite:true,onClose:()=>{closed++},returnFocus};
 function reset(){cleanup();members=structuredClone(initialMembers);calls=[];getFailure=false;postFailure=false;loseReply=false;holdGet=false;holdPost=false;resolveGet=null;resolvePost=null;closed=0;window.confirm=()=>true}
 (globalThis as any).fetch=async(url:string,options:any={})=>{
  const method=options.method??'GET',body=options.body?JSON.parse(options.body):undefined;calls.push({url,method,...(body?{body}:{})});
+ if(url==='/api/phone-connections'){
+  if(method==='GET')return Response.json({connections:structuredClone(phoneRecords)});
+  if(body.action==='create'){phoneRecords=[{id:'synthetic-phone-id',createdAt:100,expiresAt:2000000000}];return Response.json({id:'synthetic-phone-id',token:'tbp_'+ 'A'.repeat(43),createdAt:100,expiresAt:2000000000})}
+  if(body.action==='revoke'){phoneRecords=[];return Response.json({revoked:true})}throw new Error('Unexpected phone operation');
+ }
  if(url==='/api/board'){
   if(body.name==='list_tasks')return Response.json({tasks:body.args.archived?[]:[task]});
   if(body.name==='seed_samples')return Response.json({tasks:[task]});
@@ -117,3 +123,9 @@ fireEvent.click(screen.getByRole('button',{name:'Close'}));await waitFor(()=>ass
 fireEvent.click(screen.getByRole('button',{name:'Refresh tasks'}));await waitFor(()=>assert.equal(calls.filter(call=>call.url==='/api/board'&&call.body?.name==='list_tasks').length,priorReads+2));
 console.log('PASS Access respects the existing task draft guard, opens only after deliberate discard, and preserves ordinary board refresh');
 cleanup();
+
+reset();phoneRecords=[];view=render(<AccessDialog {...props}/>);await screen.findByText('pending@example.com');
+assert.equal(calls.filter(x=>x.url==='/api/phone-connections'&&x.method==='POST').length,0);
+fireEvent.click(screen.getByRole('button',{name:'Create phone key'}));await screen.findByLabelText('Phone key');assert.match((screen.getByLabelText('Phone key') as HTMLInputElement).value,/^tbp_/);await screen.findByText(/Phone connection · syntheti/);
+await act(async()=>{fireEvent.click(screen.getByRole('button',{name:/Revoke phone connection syntheti/}));});assert.equal(screen.queryByLabelText('Phone key'),null);assert.equal(phoneRecords.length,0);
+console.log('PASS phone keys require explicit owner action, show once and revoke individually');cleanup();
