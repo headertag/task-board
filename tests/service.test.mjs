@@ -191,3 +191,21 @@ assert.equal((await execute(searchOwner,'search_tasks',{query:'école',archived:
 assert.ok(!(await execute(searchOwner,'search_tasks',{query:'école',limit:10})).tasks.some(t=>t.id===searchTrash.id));
 await assert.rejects(()=>execute(searchOwner,'search_tasks',{query:'',limit:11}));
 console.log('PASS compact Unicode simple-case multi-term search, browse, pagination, cursor scope, escaped patterns, Trash and isolation');
+
+// Long literal queries must not be expanded into D1 GLOB/LIKE patterns. Exercise
+// multiple bounded scan batches and ensure continuation never skips a match.
+const scanOwner=new BoardService(db,'search-scan-owner');
+for(let i=0;i<79;i++)await scanOwner.mutate('create',{requestKey:'search-scan-create-'+i,task:{title:`Synthetic scan ${i}`,nextAction:i%7===0?'Extraordinary-longword Straße CAFÉ literal []?*_% and 漢字':'Other',evidenceNote:i%7===0?'SECONDTERM '+('z'.repeat(200)):''}});
+for(const query of ['zzx-no-matching-task-93','zzxnomatchingtask','z'.repeat(25),'z'.repeat(200),'EXTRAORDINARY-LONGWORD secondterm','STRASSE café','[]?*_% 漢字']){
+ const expected=query.startsWith('zzx')?0:12;let result=await execute(scanOwner,'search_tasks',{query,limit:5}),ids=[];
+ while(true){ids.push(...result.tasks.map(t=>t.id));if(!result.nextCursor)break;result=await execute(scanOwner,'search_tasks',{query,limit:5,cursor:result.nextCursor})}
+ assert.equal(ids.length,expected,query);assert.equal(new Set(ids).size,expected);assert.deepEqual(ids,[...ids].sort());
+}
+console.log('PASS long literal D1-safe searches, multi-term Unicode case folding and pagination across scan batches');
+
+assert.deepEqual((await execute(scanOwner,'search_tasks',{query:'😀'.repeat(200)})).tasks,[]);
+await assert.rejects(()=>execute(scanOwner,'search_tasks',{query:'😀'.repeat(201)}));
+console.log('PASS 200 Unicode code points allowed; 201 rejected');
+
+const sigmaOwner=new BoardService(db,'search-sigma-owner');const sigmaTask=await sigmaOwner.mutate('create',{requestKey:'search-sigma-fixture',task:{title:'ΟΣ'}});for(const query of ['Σ','σ','ς'])assert.equal((await execute(sigmaOwner,'search_tasks',{query})).tasks[0].id,sigmaTask.id);
+console.log('PASS Greek sigma case-insensitive substring matching');
