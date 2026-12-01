@@ -778,7 +778,7 @@ test('web/MCP checklist and file parity: real sessions, discovery, retries, down
   const names=(await (await mcp.POST(rpcRequest('tools/list',null,headers))).json()).result.tools.map(t=>t.name);
   for(const name of ['edit_checklist','upload_attachment','list_attachments','get_attachment'])assert.ok(names.includes(name));
   const initialized=(await (await mcp.POST(rpcRequest('initialize',null,headers))).json()).result;
-  assert.equal(initialized.serverInfo.version,'1.4.3');
+  assert.equal(initialized.serverInfo.version,'1.4.4');
   let task=(await rpcValue(await rpcCall('create_task',{task:{title:'Synthetic parity test'},requestKey:'parity-create-task'},headers))).task;
   const itemId=crypto.randomUUID();
   for(const [index,edit] of [{action:'add',text:'Film'},{action:'update',text:'Renamed film'},{action:'update',checked:true},{action:'update',checked:false},{action:'remove'}].entries()){
@@ -937,4 +937,33 @@ test('owner-created phone key permits only two MCP tools, is isolated, expires a
  const revoked=await phoneRoute.POST(request('/api/phone-connections',{action:'revoke',id:grant.id},browser));assert.equal(revoked.status,200);await denied(await mcp.POST(rpcRequest('tools/list',null,phone)),401);assert.equal((await mcp.POST(rpcRequest('tools/list',null,bearer(second.token)))).status,200);
  sqlite.prepare('UPDATE phone_grants SET expires_at=0 WHERE id=?').run(second.id);await denied(await mcp.POST(rpcRequest('tools/list',null,bearer(second.token))),401);globalThis.__authRouteEnv.TASK_BOARD_READ_ONLY='false';
  const existing=await mcp.POST(rpcRequest('tools/list',null,bearer(await token())));assert.equal(existing.status,200);assert.ok((await existing.json()).result.tools.length>2);
+});
+
+test('explicit full phone grants retain owner isolation, normal operations, freeze, and independent revocation',async()=>{
+ const route=await import('../app/api/phone-connections/route.ts');globalThis.__authRouteEnv.TASK_BOARD_AUTH_POLICY=JSON.stringify(delegatedPolicy());
+ // Remove only synthetic filler created by the preceding capacity route test.
+ sqlite.prepare("DELETE FROM tasks WHERE owner=? AND last_mutation LIKE 'route-capacity-%'").run(ownerA);
+ sqlite.prepare("DELETE FROM comments WHERE owner=? AND last_mutation LIKE 'route-comment-%'").run(ownerA);
+ const session=await browserSession(),browser={cookie:session.cookie,origin};
+ const old=await (await route.POST(request('/api/phone-connections',{action:'create'},browser))).json();assert.equal(old.scope,'read');
+ const invalid=await route.POST(request('/api/phone-connections',{action:'create',scope:'admin'},browser));assert.equal(invalid.status,400);
+ const issued=await (await route.POST(request('/api/phone-connections',{action:'create',scope:'full'},browser))).json();assert.equal(issued.scope,'full');const full=bearer(issued.token),read=bearer(old.token);
+ const names=(await (await mcp.POST(rpcRequest('tools/list',null,full))).json()).result.tools.map(t=>t.name);
+ for(const name of ['list_tasks','get_task','create_task','update_task','complete_task','archive_task','restore_task','edit_checklist','add_comment','edit_comment','upload_attachment','get_attachment','export_tasks','export_backup_page','export_migration_page','preview_import','import_tasks','list_snapshots','get_snapshot'])assert.ok(names.includes(name),name);
+ assert.deepEqual((await (await mcp.POST(rpcRequest('tools/list',null,read))).json()).result.tools.map(t=>t.name),['list_tasks','get_task']);
+ const legacy=await rpcCall('create_task',{task:{title:'Synthetic denied'},requestKey:'phone-read-denied'},read);assert.equal(legacy.status,400);
+ let task=(await rpcValue(await rpcCall('create_task',{task:{title:'Synthetic full phone task'},requestKey:'phone-full-create'},full))).task;
+ task=(await rpcValue(await rpcCall('update_task',{id:task.id,expectedRevision:task.revision,patch:{title:'Synthetic phone update'},requestKey:'phone-full-update'},full))).task;
+ const checked=await rpcValue(await rpcCall('edit_checklist',{id:task.id,expectedRevision:task.revision,action:'add',itemId:crypto.randomUUID(),text:'Synthetic item',requestKey:'phone-full-checklist'},full));task={...task,revision:checked.revision};
+ let comment=(await rpcValue(await rpcCall('add_comment',{taskId:task.id,body:'Synthetic phone comment',requestKey:'phone-full-comment'},full))).comment;
+ comment=(await rpcValue(await rpcCall('edit_comment',{id:comment.id,expectedRevision:comment.revision,body:'Synthetic phone comment revised',requestKey:'phone-full-comment-edit'},full))).comment;assert.equal(comment.revision,2);
+ const attachment=await rpcValue(await rpcCall('upload_attachment',{taskId:task.id,filename:'synthetic.txt',dataBase64:'aGVsbG8=',requestKey:'phone-full-file'},full));assert.equal((await rpcValue(await rpcCall('get_attachment',{id:attachment.attachment.id,includeData:true},full))).dataBase64,'aGVsbG8=');
+ assert.ok((await rpcValue(await rpcCall('export_backup_page',{pageSize:1},full))).backupId);assert.ok((await rpcValue(await rpcCall('list_snapshots',{},full))).snapshots);
+ const foreign=await (await rpcCall('get_task',{id:taskB.id},full)).json();assert.equal(foreign.result.structuredContent.error,'not_found');await denied(await apiCall('list_tasks',{},full),401);await denied(await route.GET(request('/api/phone-connections',undefined,full,'GET')),401);
+ const migrationBefore=await rpcCall('export_migration_page',{},full);assert.equal(migrationBefore.status,409);
+ globalThis.__authRouteEnv.TASK_BOARD_READ_ONLY='invalid';assert.equal((await mcp.POST(rpcRequest('tools/list',null,full))).status,503);
+ globalThis.__authRouteEnv.TASK_BOARD_READ_ONLY='true';const frozen=(await (await mcp.POST(rpcRequest('tools/list',null,full))).json()).result.tools.map(t=>t.name);assert.ok(frozen.includes('get_task'));assert.ok(!frozen.includes('update_task'));
+ const stopped=await rpcCall('update_task',{id:task.id,expectedRevision:task.revision,patch:{title:'Should not save'},requestKey:'phone-frozen-update'},full);assert.equal(stopped.status,403);
+ assert.equal((await route.POST(request('/api/phone-connections',{action:'create',scope:'full'},browser))).status,403);
+ assert.equal((await route.POST(request('/api/phone-connections',{action:'revoke',id:issued.id},browser))).status,200);await denied(await mcp.POST(rpcRequest('tools/list',null,full)),401);assert.equal((await mcp.POST(rpcRequest('tools/list',null,read))).status,200);
 });
