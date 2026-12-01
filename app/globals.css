@@ -196,3 +196,5 @@ button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px soli
  .board.columns-3>.column[data-mobile-active=false],.board.columns-2>.column[data-mobile-active=false]{display:none}
  input:not([type=checkbox]):not([type=radio]),textarea,select,[data-slot=select-trigger]{font-size:16px!important}
 }
+
+.phone-connections{margin-top:22px;padding-top:18px;border-top:1px solid #4b3017}.phone-connections h3{font-size:12px;color:#d49b58}.phone-connections .field input{width:100%;overflow-wrap:anywhere}.phone-connections .access-members{margin-top:12px}

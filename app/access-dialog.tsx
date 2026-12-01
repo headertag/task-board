@@ -1,5 +1,6 @@
 'use client';
 import {useEffect,useRef,useState} from 'react';
+import {PhoneConnections} from './phone-connections';
 import {Dialog,DialogContent,DialogHeader,DialogTitle,DialogDescription} from '@/components/ui/dialog';
 
 type AccessMember={email:string,access:'read'|'write',active:boolean,bound:boolean,bootstrap?:boolean};
@@ -56,5 +57,6 @@ export function AccessDialog({open,canManageAccess=false,canWrite=false,onClose,
   {error&&<p className="error" role="alert">{error}</p>}{message&&<p className="help" role="status">{message}</p>}
   <div className="section-heading"><h3>Allowed addresses</h3><button className="quiet" disabled={loading||busy} onClick={()=>void reload()}>Reload addresses</button></div>
   {loading?<p className="help" role="status">Loading allowed addresses…</p>:<ul className="access-members">{members.map(member=><li key={member.email}><div className="access-member-summary"><strong>{member.email}</strong><span>{member.bootstrap?'Owner':member.active?(member.access==='write'?'Can view and edit':'Can view'):'Revoked'}</span><small>{member.bound?'Google account verified':'Awaiting first Google sign-in'}</small></div>{!member.bootstrap&&<div className="access-member-actions">{member.active?<><button className="quiet" disabled={busy||loading||!canWrite} onClick={()=>{setEmail(member.email);setAccess(member.access);permissionInput.current?.focus()}}>Change access</button><button className="secondary" aria-label={`Revoke ${member.email}`} disabled={busy||loading||!canWrite} onClick={()=>void change({action:'revoke',email:member.email})}>Revoke</button></>:<button className="secondary" aria-label={`Allow ${member.email} again`} disabled={busy||loading||!canWrite} onClick={()=>void change({action:'allow',email:member.email,access:member.access})}>Allow again</button>}</div>}</li>)}</ul>}
+  <PhoneConnections open={open} canWrite={canWrite}/>
  </DialogContent></Dialog>;
 }

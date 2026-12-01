@@ -778,7 +778,7 @@ test('web/MCP checklist and file parity: real sessions, discovery, retries, down
   const names=(await (await mcp.POST(rpcRequest('tools/list',null,headers))).json()).result.tools.map(t=>t.name);
   for(const name of ['edit_checklist','upload_attachment','list_attachments','get_attachment'])assert.ok(names.includes(name));
   const initialized=(await (await mcp.POST(rpcRequest('initialize',null,headers))).json()).result;
-  assert.equal(initialized.serverInfo.version,'1.4.2');
+  assert.equal(initialized.serverInfo.version,'1.4.3');
   let task=(await rpcValue(await rpcCall('create_task',{task:{title:'Synthetic parity test'},requestKey:'parity-create-task'},headers))).task;
   const itemId=crypto.randomUUID();
   for(const [index,edit] of [{action:'add',text:'Film'},{action:'update',text:'Renamed film'},{action:'update',checked:true},{action:'update',checked:false},{action:'remove'}].entries()){
@@ -914,4 +914,27 @@ test('capacity and invalid input remain distinct in Web and MCP responses',async
  const webComment=await apiCall('add_comment',commentArgs,headers);assert.equal(webComment.status,409);assert.equal((await webComment.json()).error,'comment_capacity');
  const rpcComment=await (await rpcCall('add_comment',commentArgs,headers)).json();assert.equal(rpcComment.result.structuredContent.error,'comment_capacity');assert.match(rpcComment.result.structuredContent.message,/draft was not posted/i);
  const stale=await (await rpcCall('edit_comment',{id:commentA.id,expectedRevision:999,body:'Synthetic stale draft',requestKey:'route-comment-stale'},headers)).json();assert.equal(stale.result.structuredContent.error,'revision_conflict');
+});
+
+test('owner-created phone key permits only two MCP tools, is isolated, expires and can be revoked',async()=>{
+ const phoneRoute=await import('../app/api/phone-connections/route.ts');
+ globalThis.__authRouteEnv.TASK_BOARD_AUTH_POLICY=JSON.stringify(delegatedPolicy());
+ const session=await browserSession(),browser={cookie:session.cookie,origin};
+ await denied(await phoneRoute.POST(request('/api/phone-connections',{action:'create'},{})),401);
+ await denied(await phoneRoute.POST(request('/api/phone-connections',{action:'create'},{...browser,origin:'https://evil.example'})),403);
+ const nonOwner=bearer(await token({client_id:'synthetic-write-client',scope:'tasks:write'}));await denied(await phoneRoute.POST(request('/api/phone-connections',{action:'create'},nonOwner)),403);
+ const created=await phoneRoute.POST(request('/api/phone-connections',{action:'create'},browser));assert.equal(created.status,200);assert.match(created.headers.get('cache-control'),/no-store/);const grant=await created.json();assert.match(grant.token,/^tbp_[A-Za-z0-9_-]{43}$/);assert.equal(grant.expiresAt-grant.createdAt,90*86400);
+ const saved=sqlite.prepare('SELECT * FROM phone_grants WHERE id=?').get(grant.id);assert.ok(!JSON.stringify(saved).includes(grant.token));
+ const phone=bearer(grant.token),tools=await (await mcp.POST(rpcRequest('tools/list',null,phone))).json();assert.deepEqual(tools.result.tools.map(t=>t.name),['get_task','list_tasks'].sort((a,b)=>['list_tasks','get_task'].indexOf(a)-['list_tasks','get_task'].indexOf(b)));
+ const listed=await rpcValue(await rpcCall('list_tasks',{},phone));assert.ok(listed.tasks.some(t=>t.id===taskA.id));assert.equal((await rpcValue(await rpcCall('get_task',{id:taskA.id},phone))).task.id,taskA.id);
+ const other=await (await rpcCall('get_task',{id:taskB.id},phone)).json();assert.equal(other.result.isError,true);assert.equal(other.result.structuredContent.error,'not_found');
+ for(const name of ['export_backup_page','list_comments','get_attachment','create_task','update_task']){const r=await rpcCall(name,{},phone);assert.equal(r.status,400);assert.equal((await r.json()).error.code,-32602)}
+ await denied(await apiCall('list_tasks',{},phone),401);await denied(await phoneRoute.GET(request('/api/phone-connections',undefined,phone,'GET')),401);
+ const listedGrants=await (await phoneRoute.GET(request('/api/phone-connections',undefined,browser,'GET'))).json();assert.ok(listedGrants.connections.some(c=>c.id===grant.id));assert.ok(!JSON.stringify(listedGrants).includes(grant.token));
+ const badWithCookie={...browser,authorization:'Bearer tbp_invalid'};await denied(await mcp.POST(rpcRequest('tools/list',null,badWithCookie)),401);
+ globalThis.__authRouteEnv.TASK_BOARD_AUTH_POLICY=JSON.stringify(policy);await denied(await mcp.POST(rpcRequest('tools/list',null,phone)),401);globalThis.__authRouteEnv.TASK_BOARD_AUTH_POLICY=JSON.stringify(delegatedPolicy());
+ const second=await (await phoneRoute.POST(request('/api/phone-connections',{action:'create'},browser))).json();globalThis.__authRouteEnv.TASK_BOARD_READ_ONLY='true';
+ const revoked=await phoneRoute.POST(request('/api/phone-connections',{action:'revoke',id:grant.id},browser));assert.equal(revoked.status,200);await denied(await mcp.POST(rpcRequest('tools/list',null,phone)),401);assert.equal((await mcp.POST(rpcRequest('tools/list',null,bearer(second.token)))).status,200);
+ sqlite.prepare('UPDATE phone_grants SET expires_at=0 WHERE id=?').run(second.id);await denied(await mcp.POST(rpcRequest('tools/list',null,bearer(second.token))),401);globalThis.__authRouteEnv.TASK_BOARD_READ_ONLY='false';
+ const existing=await mcp.POST(rpcRequest('tools/list',null,bearer(await token())));assert.equal(existing.status,200);assert.ok((await existing.json()).result.tools.length>2);
 });
