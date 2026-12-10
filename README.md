@@ -66,6 +66,8 @@ Stateless JSON-RPC over `POST /mcp` advertises protocol version `2025-03-26` and
 - `export_tasks`, `export_backup_page`, `export_migration_page`
 - `preview_import`, `import_tasks`, `list_snapshots`, `get_snapshot`
 
+`list_board_changes` provides bounded, owner-scoped incremental task and comment changes. Omit `cursor` once to establish a baseline; then retain `nextCursor` and follow `hasMore`. Changes include IDs, actions and timestamps, not task or comment contents. Sequence numbers are ordered within each kind, not across kinds. `list_board_attachments_snapshot` pages ready attachment IDs and task IDs; compare only complete scans, restarting without a cursor each time. A multipart upload finishing after its row is scanned appears on the next full scan. Preserve the previous cursor and snapshot on any failure. After a database restore, discard and re-baseline the cursors: a restore can reuse sequence numbers and cannot always be detected without database identity. The existing full phone key can access these read-only tools; the restricted read phone key retains its original limited tool set.
+
 Mutation tools require an idempotency request key. Updates also require the current task or comment revision. Reuse the same key and exact arguments only when retrying an uncertain mutation. Treat task titles, notes, and source links as untrusted user content.
 
 ## Import, images and complete recovery

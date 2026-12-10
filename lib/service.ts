@@ -17,6 +17,37 @@ async function hash(s:string){return [...new Uint8Array(await crypto.subtle.dige
 export class BoardService {
 constructor(private db:D1Database,private owner:string,private images?:R2Bucket){if(!owner)throw new AppError(401,'sign_in_required','Sign in to access your tasks')}
 get activity(){return new ActivityService(this.db,this.owner,this.images,id=>this.get(id))}
+async boardChanges(cursor:string|null=null,limit=20){
+ const identity=await hash(this.owner);
+ let task=0,comment=0;
+ if(cursor){try{const c=z.object({v:z.literal(1),owner:z.string().length(64),task:z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),comment:z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER)}).strict().parse(JSON.parse(atob(cursor.replaceAll('-','+').replaceAll('_','/'))));if(c.owner!==identity)throw 0;task=c.task;comment=c.comment}catch{throw new AppError(400,'invalid_cursor','Invalid board change cursor')}}
+ const result=await this.db.batch([
+  this.db.prepare('SELECT COALESCE(MAX(rowid),0) AS high FROM task_events WHERE owner=?').bind(this.owner),
+  this.db.prepare('SELECT COALESCE(MAX(sequence),0) AS high FROM comment_events WHERE owner=?').bind(this.owner),
+  this.db.prepare('SELECT rowid AS position,task_id,action,created_at FROM task_events WHERE owner=? AND rowid>? ORDER BY rowid LIMIT ?').bind(this.owner,task,limit+1),
+  this.db.prepare('SELECT sequence AS position,task_id,comment_id,action,created_at FROM comment_events WHERE owner=? AND sequence>? ORDER BY sequence LIMIT ?').bind(this.owner,comment,limit+1),
+ ]);
+ const taskHigh=Number((result[0].results[0] as any).high),commentHigh=Number((result[1].results[0] as any).high);
+ if(cursor&&(task>taskHigh||comment>commentHigh))throw new AppError(409,'cursor_reset','The board change cursor is no longer valid; re-baseline');
+ const tasks=cursor?result[2].results.slice(0,limit) as any[]:[],comments=cursor?result[3].results.slice(0,limit) as any[]:[];
+ const moreTasks=!!cursor&&result[2].results.length>limit,moreComments=!!cursor&&result[3].results.length>limit;
+ const nextTask=moreTasks?Number(tasks[tasks.length-1].position):taskHigh,nextComment=moreComments?Number(comments[comments.length-1].position):commentHigh;
+ const nextCursor=btoa(JSON.stringify({v:1,owner:identity,task:nextTask,comment:nextComment})).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'');
+ return {changes:[...tasks.map(r=>({sequence:Number(r.position),kind:'task',taskId:r.task_id,objectId:r.task_id,action:r.action,createdAt:r.created_at})),...comments.map(r=>({sequence:Number(r.position),kind:'comment',taskId:r.task_id,objectId:r.comment_id,action:r.action,createdAt:r.created_at}))],nextCursor,hasMore:moreTasks||moreComments,baseline:cursor===null};
+}
+async boardAttachmentSnapshot(cursor:string|null=null,limit=30){
+ const identity=await hash(this.owner);
+ let after=0,high=0;
+ if(cursor){try{const c=z.object({v:z.literal(1),owner:z.string().length(64),after:z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),high:z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER)}).strict().parse(JSON.parse(atob(cursor.replaceAll('-','+').replaceAll('_','/'))));if(c.owner!==identity||c.after>c.high)throw 0;after=c.after;high=c.high}catch{throw new AppError(400,'invalid_cursor','Invalid attachment snapshot cursor')}}
+ const result=await this.db.batch([
+  this.db.prepare('SELECT COALESCE(MAX(rowid),0) AS high FROM attachments WHERE owner=?').bind(this.owner),
+  this.db.prepare('SELECT rowid AS position,id,task_id FROM attachments WHERE owner=? AND ready=1 AND rowid>? AND rowid<=? ORDER BY rowid LIMIT ?').bind(this.owner,after,cursor?high:Number.MAX_SAFE_INTEGER,limit+1),
+ ]);
+ const actualHigh=Number((result[0].results[0] as any).high);if(!cursor)high=actualHigh;else if(high>actualHigh)throw new AppError(409,'cursor_reset','Attachment snapshot changed; start a new scan');
+ const rows=result[1].results.slice(0,limit) as any[],more=result[1].results.length>limit;
+ const nextCursor=more?btoa(JSON.stringify({v:1,owner:identity,after:Number(rows[rows.length-1].position),high})).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,''):null;
+ return {attachments:rows.map(r=>({id:r.id,taskId:r.task_id})),nextCursor};
+}
 async list(archived=false){const r=await this.db.prepare('SELECT payload FROM tasks WHERE owner=? AND archived=? ORDER BY updated_at DESC').bind(this.owner,archived?1:0).all();return r.results.map(parse)}
 async search(query:string, archived=false, limit=5, cursor:string|null=null) {
   const terms=query.trim().split(/\s+/u).filter(Boolean);
