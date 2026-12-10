@@ -8,6 +8,7 @@ import { ActivityService,commentInput } from './activity';
 import { prepareAttachment } from './attachments';
 import { backupPage, migrationPage } from './backup';
 import { base64,unbase64,stableId } from './safety';
+import {addCalendarDays,dateEligible,dueEligible,localDate,nextDueDate,nextDueInstant,previousDueDate,previousDueInstant} from './due';
 const keySchema=z.string().min(8).max(120).regex(/^[A-Za-z0-9_.:-]+$/);
 const idSchema=z.string().uuid();
 const revisionSchema=z.number().int().positive();
@@ -34,6 +35,95 @@ async boardChanges(cursor:string|null=null,limit=20){
  const nextTask=moreTasks?Number(tasks[tasks.length-1].position):taskHigh,nextComment=moreComments?Number(comments[comments.length-1].position):commentHigh;
  const nextCursor=btoa(JSON.stringify({v:1,owner:identity,task:nextTask,comment:nextComment})).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'');
  return {changes:[...tasks.map(r=>({sequence:Number(r.position),kind:'task',taskId:r.task_id,objectId:r.task_id,action:r.action,createdAt:r.created_at})),...comments.map(r=>({sequence:Number(r.position),kind:'comment',taskId:r.task_id,objectId:r.comment_id,action:r.action,createdAt:r.created_at}))],nextCursor,hasMore:moreTasks||moreComments,baseline:cursor===null};
+}
+async boardDueOccurrences(from:string,until:string,limit=20,cursor:string|null=null,includeOverdue=false){
+ const valid=/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/;
+ if(!valid.test(from)||!valid.test(until))throw new AppError(400,'invalid_window','Use UTC ISO timestamps ending in Z');
+ const start=Date.parse(from),end=Date.parse(until);
+ if(!Number.isFinite(start)||!Number.isFinite(end)||end<=start||end-start>86_400_000)
+  throw new AppError(400,'invalid_window','Use a positive window of at most 24 hours');
+ if(!Number.isInteger(limit)||limit<1||limit>50)throw new AppError(400,'invalid_limit','Limit must be between 1 and 50');
+ const canonicalFrom=new Date(start).toISOString(),canonicalUntil=new Date(end).toISOString();
+ if((from.length===20?canonicalFrom.replace('.000Z','Z'):canonicalFrom)!==from
+  ||(until.length===20?canonicalUntil.replace('.000Z','Z'):canonicalUntil)!==until)
+  throw new AppError(400,'invalid_window','Use valid UTC ISO timestamps');
+ const tasks=(await this.list()).filter(dueEligible).sort((a,b)=>a.id.localeCompare(b.id));
+ const owner=await hash(this.owner),snapshot=await hash(stable(tasks.map(t=>[t.id,t.revision])));
+ let after:{scheduledAt:string,taskId:string}|null=null;
+ if(cursor){
+  try{
+   const c=z.object({v:z.literal(1),owner:z.string().length(64),from:z.string(),until:z.string(),snapshot:z.string().length(64),includeOverdue:z.boolean(),after:z.object({scheduledAt:z.string(),taskId:z.string().uuid()}).strict()}).strict().parse(JSON.parse(atob(cursor.replaceAll('-','+').replaceAll('_','/'))));
+   if(c.owner!==owner||c.from!==canonicalFrom||c.until!==canonicalUntil||c.snapshot!==snapshot||c.includeOverdue!==includeOverdue)throw 0;
+   after=c.after;
+  }catch{throw new AppError(409,'invalid_cursor','Board due cursor changed; restart this window scan')}
+ }
+ const occurrences:{taskId:string,scheduledAt:string,occurrenceId:string,revision:number,overdue?:true}[]=[];
+ let nextDueAt:string|null=null;
+ for(const task of tasks){
+  let due=nextDueInstant(task,start);
+  let inWindow=false;
+  for(let i=0;due!==null&&due<end&&i<3;i++){
+   inWindow=true;
+   const scheduledAt=new Date(due).toISOString();
+   occurrences.push({taskId:task.id,scheduledAt,occurrenceId:`${task.id}@${scheduledAt}`,revision:task.revision});
+   const following=nextDueInstant(task,due+1);
+   if(following!==null&&following<=due)throw new AppError(503,'due_unavailable','Board due calculation did not advance');
+   due=following;
+  }
+  if(due!==null&&due<end)throw new AppError(503,'due_unavailable','Board due window exceeds occurrence limit');
+  if(includeOverdue&&!inWindow){
+   const previous=previousDueInstant(task,start);
+   if(previous!==null){
+    const scheduledAt=new Date(previous).toISOString();
+    occurrences.push({taskId:task.id,scheduledAt,occurrenceId:`${task.id}@${scheduledAt}`,revision:task.revision,overdue:true});
+   }
+  }
+  // The loop leaves `due` at the first occurrence on or after the window.
+  if(due!==null){const iso=new Date(due).toISOString();if(nextDueAt===null||iso<nextDueAt)nextDueAt=iso;}
+ }
+ const compare=(a:{scheduledAt:string,taskId:string},b:{scheduledAt:string,taskId:string})=>a.scheduledAt.localeCompare(b.scheduledAt)||a.taskId.localeCompare(b.taskId);
+ occurrences.sort(compare);
+ const remaining=after?occurrences.filter(o=>compare(o,after!)>0):occurrences;
+ const page=remaining.slice(0,limit),hasMore=remaining.length>limit;
+ const nextCursor=hasMore?btoa(JSON.stringify({v:1,owner,from:canonicalFrom,until:canonicalUntil,snapshot,includeOverdue,after:{scheduledAt:page.at(-1)!.scheduledAt,taskId:page.at(-1)!.taskId}})).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,''):null;
+ return {occurrences:page,nextCursor,hasMore,nextDueAt};
+}
+async boardDateTasks(asOf:string,timezone:string,lookaheadDays=7,limit=20,cursor:string|null=null){
+ const valid=/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/;
+ const instant=Date.parse(asOf);
+ if(!valid.test(asOf)||!Number.isFinite(instant))throw new AppError(400,'invalid_as_of','Use a valid UTC ISO timestamp ending in Z');
+ const canonical=new Date(instant).toISOString();
+ if((asOf.length===20?canonical.replace('.000Z','Z'):canonical)!==asOf)
+  throw new AppError(400,'invalid_as_of','Use a valid UTC ISO timestamp ending in Z');
+ try{new Intl.DateTimeFormat('en',{timeZone:timezone})}catch{throw new AppError(400,'invalid_timezone','Use a valid IANA timezone')}
+ if(!Number.isInteger(lookaheadDays)||lookaheadDays<1||lookaheadDays>30)
+  throw new AppError(400,'invalid_horizon','Lookahead must be between 1 and 30 days');
+ if(!Number.isInteger(limit)||limit<1||limit>50)throw new AppError(400,'invalid_limit','Limit must be between 1 and 50');
+ const tasks=(await this.list()).filter(dateEligible).sort((a,b)=>a.id.localeCompare(b.id));
+ const owner=await hash(this.owner),snapshot=await hash(stable(tasks.map(t=>[t.id,t.revision])));
+ let after:{dueDate:string,taskId:string}|null=null;
+ if(cursor){
+  try{
+   const c=z.object({v:z.literal(1),owner:z.string().length(64),asOf:z.string(),timezone:z.string(),lookaheadDays:z.number().int(),snapshot:z.string().length(64),after:z.object({dueDate:z.string(),taskId:z.string().uuid()}).strict()}).strict().parse(JSON.parse(atob(cursor.replaceAll('-','+').replaceAll('_','/'))));
+   if(c.owner!==owner||c.asOf!==canonical||c.timezone!==timezone||c.lookaheadDays!==lookaheadDays||c.snapshot!==snapshot)throw 0;
+   after=c.after;
+  }catch{throw new AppError(409,'invalid_cursor','Board date cursor changed; restart this scan')}
+ }
+ const refs:{taskId:string,dueDate:string,timezone:string,phase:'overdue'|'due'|'upcoming',occurrenceId:string,revision:number,status:string,attention:string}[]=[];
+ for(const task of tasks){
+  const zone=task.timezone||timezone;
+  const today=localDate(instant,zone),tomorrow=addCalendarDays(today,1),horizon=addCalendarDays(today,lookaheadDays);
+  const current=previousDueDate(task,tomorrow);
+  if(current)refs.push({taskId:task.id,dueDate:current,timezone:zone,phase:current===today?'due':'overdue',occurrenceId:`${task.id}@${current}`,revision:task.revision,status:task.status,attention:task.attention});
+  const upcoming=nextDueDate(task,tomorrow);
+  if(upcoming&&upcoming<=horizon)refs.push({taskId:task.id,dueDate:upcoming,timezone:zone,phase:'upcoming',occurrenceId:`${task.id}@${upcoming}`,revision:task.revision,status:task.status,attention:task.attention});
+ }
+ const compare=(a:{dueDate:string,taskId:string},b:{dueDate:string,taskId:string})=>a.dueDate.localeCompare(b.dueDate)||a.taskId.localeCompare(b.taskId);
+ refs.sort(compare);
+ const remaining=after?refs.filter(ref=>compare(ref,after!)>0):refs;
+ const page=remaining.slice(0,limit),hasMore=remaining.length>limit;
+ const nextCursor=hasMore?btoa(JSON.stringify({v:1,owner,asOf:canonical,timezone,lookaheadDays,snapshot,after:{dueDate:page.at(-1)!.dueDate,taskId:page.at(-1)!.taskId}})).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,''):null;
+ return {tasks:page,nextCursor,hasMore};
 }
 async boardAttachmentSnapshot(cursor:string|null=null,limit=30){
  const identity=await hash(this.owner);

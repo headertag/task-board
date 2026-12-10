@@ -8,7 +8,7 @@ This repository contains application code and fictional fixtures only. It does n
 
 - Kanban states: To do, In progress, On hold, Canceled, Completed, Reference
 - Category, next action, blocker, attention flag, source URL/chat reference, evidence note, and source-verification timestamp
-- Date-only or explicitly timed tasks with IANA timezone; monthly recurrence preserves the local time and original day anchor through short months
+- Date-only or explicitly timed tasks with IANA timezone; daily, weekly and monthly recurrence preserves local wall time, including daylight-saving transitions and short-month anchors
 - Optimistic revisions, idempotent mutation keys, durable change history, recoverable Trash
 - Validated import preview, copy-only imports, portable JSON exports, and recovery snapshots
 - Shared browser/API/MCP operations, with storage-owner isolation and explicitly allowed collaborators
@@ -67,6 +67,10 @@ Stateless JSON-RPC over `POST /mcp` advertises protocol version `2025-03-26` and
 - `preview_import`, `import_tasks`, `list_snapshots`, `get_snapshot`
 
 `list_board_changes` provides bounded, owner-scoped incremental task and comment changes. Omit `cursor` once to establish a baseline; then retain `nextCursor` and follow `hasMore`. Changes include IDs, actions and timestamps, not task or comment contents. Sequence numbers are ordered within each kind, not across kinds. `list_board_attachments_snapshot` pages ready attachment IDs and task IDs; compare only complete scans, restarting without a cursor each time. A multipart upload finishing after its row is scanned appears on the next full scan. Preserve the previous cursor and snapshot on any failure. After a database restore, discard and re-baseline the cursors: a restore can reuse sequence numbers and cannot always be detected without database identity. The existing full phone key can access these read-only tools; the restricted read phone key retains its original limited tool set.
+
+`list_due_task_occurrences` reads a bounded UTC time window of at most 24 hours and returns stable task/occurrence references, including future work. It derives repeating occurrences from each task's saved date, local time, timezone and recurrence without waiting for task completion. Set `includeOverdue:true` to include the latest earlier occurrence of a task only if that task has no occurrence in the requested window; each such reference is marked `overdue:true`. The tool returns `nextDueAt` after the window for an adaptive board watcher. Follow `nextCursor` on every page and restart the window if the board changes during pagination. This is a read-only observation tool: it does not place calls, run jobs, change tasks or acknowledge delivery. Consumers must maintain their own idempotent dispatch journal and read task details before acting.
+
+`list_board_date_tasks` covers date-only cards without assigning an artificial clock time. Given a UTC observation instant, an IANA fallback timezone and a bounded lookahead, it returns the latest due or overdue calendar occurrence and one next upcoming date per task when applicable. This includes daily, weekly and monthly recurrence without requiring Complete. Its stable `taskId@dueDate` references are paginated and carry due/upcoming/overdue phase, task status and attention for the observing agent to interpret. OnHold, blocked and waiting cards remain visible; this read-only feed makes no decision to act on them.
 
 Mutation tools require an idempotency request key. Updates also require the current task or comment revision. Reuse the same key and exact arguments only when retrying an uncertain mutation. Treat task titles, notes, and source links as untrusted user content.
 
