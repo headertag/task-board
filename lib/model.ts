@@ -5,7 +5,11 @@ export const statuses=['ToDo','InProgress','OnHold','Canceled','Completed','Refe
 export const labels:Record<string,string>={ToDo:'To do',InProgress:'In progress',OnHold:'On hold',Canceled:'Canceled',Completed:'Completed',Reference:'Reference'};
 const date=z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(s=>{const d=new Date(s+'T12:00:00Z');return !isNaN(+d)&&d.toISOString().slice(0,10)===s},'Use a valid calendar date');
 const timezone=z.string().max(80).refine(v=>{try{new Intl.DateTimeFormat('en',{timeZone:v});return true}catch{return false}},'Use a valid IANA timezone');
-export const recurrenceSchema=z.object({frequency:z.literal('monthly'),interval:z.number().int().min(1).max(12),anchorDay:z.number().int().min(1).max(31)}).strict();
+export const recurrenceSchema=z.discriminatedUnion('frequency',[
+ z.object({frequency:z.literal('daily'),interval:z.number().int().min(1).max(365)}).strict(),
+ z.object({frequency:z.literal('weekly'),interval:z.number().int().min(1).max(52)}).strict(),
+ z.object({frequency:z.literal('monthly'),interval:z.number().int().min(1).max(12),anchorDay:z.number().int().min(1).max(31)}).strict(),
+]);
 export const resourceSchema=z.object({kind:z.enum(['link','product','location']),label:z.string().trim().min(1).max(160),url:z.string().max(2000).refine(s=>!s||!!safeHttpUrl(s),'Use an HTTP(S) URL without credentials').default(''),address:z.string().trim().max(500).default('')}).strict().refine(r=>r.kind==='location'?!!(r.address||r.url):!!r.url,'Add a URL, or an address for a location');
 export const checklistItemSchema=z.object({id:z.string().uuid(),text:z.string().trim().min(1).max(500),checked:z.boolean()}).strict();
 export const checklistSchema=z.array(checklistItemSchema).max(100).superRefine((items,ctx)=>{const ids=new Set<string>();items.forEach((item,index)=>{const id=item.id.toLowerCase();if(ids.has(id))ctx.addIssue({code:z.ZodIssueCode.custom,path:[index,'id'],message:'Checklist item IDs must be unique'});ids.add(id)})});
@@ -17,8 +21,17 @@ export type Task=z.infer<typeof taskSchema>;export type TaskInput=z.infer<typeof
 // List responses deliberately exclude all narrative/detail fields.
 export type TaskSummary=Pick<Task,'id'|'title'|'category'|'status'|'attention'|'dueDate'|'dueTime'|'timezone'|'recurrence'|'sourceVerifiedAt'|'sample'|'revision'|'updatedAt'|'archived'>;
 export function summarizeTask(t:Task):TaskSummary {const {id,title,category,status,attention,dueDate,dueTime,timezone,recurrence,sourceVerifiedAt,sample,revision,updatedAt,archived}=t;return {id,title,category,status,attention,dueDate,dueTime,timezone,recurrence,sourceVerifiedAt,sample,revision,updatedAt,archived};}
-export function validateTask(v:unknown):TaskInput { const t=taskInput.parse(v);if(t.dueTime&&(!t.dueDate||!t.timezone))throw new Error('A local due time needs a due date and timezone');if(t.recurrence&&(!t.dueDate||!t.timezone))throw new Error('Monthly tasks need a due date and timezone');return t; }
-export function nextOccurrence(dueDate:string,rule:z.infer<typeof recurrenceSchema>):string {const [y,m]=dueDate.split('-').map(Number);const d=new Date(Date.UTC(y,m-1+rule.interval,1));const last=new Date(Date.UTC(d.getUTCFullYear(),d.getUTCMonth()+1,0)).getUTCDate();return `${d.getUTCFullYear()}-${String(d.getUTCMonth()+1).padStart(2,'0')}-${String(Math.min(rule.anchorDay,last)).padStart(2,'0')}`;}
+export function validateTask(v:unknown):TaskInput { const t=taskInput.parse(v);if(t.dueTime&&(!t.dueDate||!t.timezone))throw new Error('A local due time needs a due date and timezone');if(t.recurrence&&(!t.dueDate||!t.timezone))throw new Error('Repeating tasks need a due date and timezone');return t; }
+export function nextOccurrence(dueDate:string,rule:z.infer<typeof recurrenceSchema>):string {
+ const [y,m,day]=dueDate.split('-').map(Number);
+ if(rule.frequency==='daily'||rule.frequency==='weekly'){
+  const d=new Date(Date.UTC(y,m-1,day+(rule.frequency==='daily'?rule.interval:7*rule.interval)));
+  return d.toISOString().slice(0,10);
+ }
+ const d=new Date(Date.UTC(y,m-1+rule.interval,1));
+ const last=new Date(Date.UTC(d.getUTCFullYear(),d.getUTCMonth()+1,0)).getUTCDate();
+ return `${d.getUTCFullYear()}-${String(d.getUTCMonth()+1).padStart(2,'0')}-${String(Math.min(rule.anchorDay,last)).padStart(2,'0')}`;
+}
 export function inputOf(t:Task):TaskInput {const {id,revision,createdAt,updatedAt,archived,...rest}=t;return {...rest,checklist:t.checklist??[]};}
 export const samples:TaskInput[]=[
 {title:'SAMPLE · Review maintenance checklist',category:'Operations',status:'ToDo',nextAction:'Review the fictional monthly checklist and note any follow-up',attention:'none',blocker:'',dueDate:'2026-10-29',dueTime:null,timezone:'Etc/UTC',recurrence:{frequency:'monthly',interval:1,anchorDay:29},sourceUrl:'',sourceChatId:'',sourceVerifiedAt:null,evidenceNote:'Synthetic example only. Monthly on the 29th in Etc/UTC; short months use their last day, then return to the 29th.',resources:[],checklist:[],sample:true},
