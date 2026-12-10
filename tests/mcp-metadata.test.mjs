@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {toolDefinitions} from '../lib/operations.ts';
 const tools=Object.fromEntries(toolDefinitions.map(t=>[t.name,t]));
-assert.equal(toolDefinitions.length,25);assert.equal(Object.keys(tools).length,25);
-assert.ok(Buffer.byteLength(JSON.stringify({tools:toolDefinitions}))<=14500,'Keep tools/list concise, including the versioned migration capture');
+assert.equal(toolDefinitions.length,27);assert.equal(Object.keys(tools).length,27);
+assert.ok(Buffer.byteLength(JSON.stringify({tools:toolDefinitions}))<=15500,'Keep tools/list concise, including the versioned migration capture');
 for(const t of toolDefinitions){assert.ok(t.description.length<=160,t.name);assert.doesNotMatch(t.description,/pilot/i);assert.equal(t.inputSchema.additionalProperties,false);}
 for(const name of ['upload_attachment','edit_checklist','create_task','update_task','complete_task','archive_task','restore_task','add_comment','edit_comment','archive_comment','restore_comment','import_tasks']){const t=tools[name];assert.equal(t.annotations.idempotentHint,true);assert.ok(t.inputSchema.required.includes('requestKey'));assert.match(t.inputSchema.properties.requestKey.description,/identical retries/);}
 for(const name of ['edit_checklist','update_task','complete_task','archive_task','restore_task','edit_comment','archive_comment','restore_comment']){assert.ok(tools[name].inputSchema.required.includes('expectedRevision'));assert.equal(tools[name].inputSchema.properties.expectedRevision.minimum,1);}
