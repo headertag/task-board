@@ -200,3 +200,6 @@ button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px soli
 }
 
 .phone-connections{margin-top:22px;padding-top:18px;border-top:1px solid #4b3017}.phone-connections h3{font-size:12px;color:#d49b58}.phone-connections .field input{width:100%;overflow-wrap:anywhere}.phone-connections .access-members{margin-top:12px}
+
+/* A neutral canvas keeps transparent SVG line art readable. */
+.image-thumb img.svg-preview,.image-viewer img.svg-preview{background:#fff}

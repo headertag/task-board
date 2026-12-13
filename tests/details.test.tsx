@@ -155,6 +155,12 @@ cleanup();openChecklist();const broken=await screen.findByRole('button',{name:'P
 assert.ok(screen.getByRole('link',{name:'original-photo.jpeg'}));assert.equal(screen.queryByRole('button',{name:'Preview original-photo.jpeg'}),null);
 console.log('PASS generic JPEG thumbnail, original download, failed-preview fallback and shared task action row');
 cleanup();
+const svgFile={...originalPhoto,id:crypto.randomUUID(),filename:'diagram.SVG'};
+savedFiles.push(svgFile);openChecklist();const svgThumb=await screen.findByRole('button',{name:'Preview diagram.SVG'});
+assert.equal(svgThumb.querySelector('img')!.getAttribute('src'),'/api/images?id='+svgFile.id+'&preview=1');assert.ok(svgThumb.querySelector('img')!.classList.contains('svg-preview'));
+fireEvent.click(svgThumb);assert.equal((await screen.findByRole('link',{name:'Download original'})).getAttribute('download'),'diagram.SVG');assert.ok(screen.getByRole('img',{name:'diagram.SVG'}).classList.contains('svg-preview'));
+cleanup();console.log('PASS SVG thumbnail opens private image viewer and retains original download');
+
 
 resetChecklist();openChecklist({canWrite:false});await screen.findByRole('link',{name:'Download all (ZIP)'});
 assert.equal(screen.getByRole('link',{name:'Download all (ZIP)'}).getAttribute('href'),'/api/attachments/zip?taskId='+a.id);

@@ -1,4 +1,4 @@
-import {rasterContentType} from '../../../lib/attachment-preview';
+import {isSvgAttachment,rasterContentType} from '../../../lib/attachment-preview';
 import { getBoardPrincipal, authFailure } from '../../authentication';
 import { AuthError, requirePermission, type AuthPrincipal } from '../../../lib/auth';
 import { database, imageStorage } from '../../../lib/db';
@@ -37,6 +37,11 @@ export async function GET(request: Request) {
     const id = new URL(request.url).searchParams.get('id') || '';
     const { metadata, object } = await service.activity.image(id);
     if(new URL(request.url).searchParams.get('preview')==='1') {
+      // SVG remains an <img> resource, never markup inserted into the app. The
+      // sandbox and CSP also protect someone navigating directly to this URL.
+      if(isSvgAttachment(metadata)) {
+        return new Response(object.body,{headers:{...privateHeaders,'Content-Type':'image/svg+xml','Content-Length':String(metadata.size),'Content-Disposition':'inline','Content-Security-Policy':"sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'"}});
+      }
       await object.body.cancel();
       const prefix=await service.activity.image(id,{offset:0,length:Math.min(32,metadata.size)});
       const contentType=rasterContentType(new Uint8Array(await prefix.object.arrayBuffer()));

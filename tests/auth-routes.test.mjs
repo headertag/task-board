@@ -805,7 +805,7 @@ test('web/MCP checklist and file parity: real sessions, discovery, retries, down
 });
 
 
-test('private raster previews preserve original files and reject active content regardless of extension', async () => {
+test('private previews isolate SVGs, preserve originals and reject disguised raster files', async () => {
   const session=await browserSession(), browser={cookie:session.cookie,origin};
   const headers=bearer(await token());
   const fixtures=[
@@ -813,6 +813,8 @@ test('private raster previews preserve original files and reject active content 
     {filename:'original.PNG',bytes:Buffer.from(png),type:'image/png'},
     {filename:'original.gif',bytes:Buffer.from('GIF89a'+'x'.repeat(10)),type:'image/gif'},
     {filename:'original.webp',bytes:Buffer.from('RIFFxxxxWEBPVP8 '+'x'.repeat(10)),type:'image/webp'},
+    {filename:'original.SVG',bytes:Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><style>path{fill:red}</style><path d="M0 0h2v2z"/></svg>'),type:'image/svg+xml'},
+    {filename:'active.svg',bytes:Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><script>alert(1)</script><image href="https://evil.example/track"/></svg>'),type:'image/svg+xml'},
     {filename:'pretend.jpg',bytes:Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'),type:null},
     {filename:'page.png',bytes:Buffer.from('<!doctype html><script>alert(1)</script>'),type:null},
     {filename:'report.pdf',bytes:Buffer.from('%PDF-1.4 fictional fixture'),type:null},
@@ -828,6 +830,7 @@ test('private raster previews preserve original files and reject active content 
       assert.equal(result.headers.get('x-content-type-options'),'nosniff');
       assert.match(result.headers.get('cache-control'),/private, no-store/);
       assert.match(result.headers.get('content-security-policy'),/sandbox/);
+      if(fixture.type==='image/svg+xml'){const csp=result.headers.get('content-security-policy');assert.match(csp,/default-src 'none'/);assert.match(csp,/img-src data:/);assert.match(csp,/base-uri 'none'/);assert.match(csp,/form-action 'none'/);assert.doesNotMatch(csp,/allow-scripts|allow-same-origin|script-src 'unsafe-inline'/);assert.equal(result.headers.get('cross-origin-resource-policy'),'same-origin')}
       assert.deepEqual(Buffer.from(await result.arrayBuffer()),fixture.bytes);
       const mcpResult=await rpcValue(await rpcCall('get_attachment',{id:attachment.id},headers));
       assert.equal(mcpResult.previewPath,path);

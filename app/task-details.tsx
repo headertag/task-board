@@ -2,7 +2,7 @@
 import {attachmentZipPath} from '../lib/attachment-download';
 import {uploadOriginalFile} from './upload-file';
 import {AttachmentPreview} from './attachment-preview';
-import {attachmentPreviewPath} from '../lib/attachment-preview';
+import {attachmentPreviewPath,isSvgAttachment} from '../lib/attachment-preview';
 import {taskPath} from '../lib/task-links';
 import {forwardRef,useEffect,useImperativeHandle,useRef,useState,type ReactNode} from 'react';
 import {ArrowUpRight,Check,Edit3,ImagePlus,Paperclip,Link2,MapPin,MessageSquare,Package,Plus,RotateCcw,Trash2,X} from 'lucide-react';
@@ -134,6 +134,6 @@ export const TaskDetails=forwardRef<TaskDetailsHandle,{canWrite?:boolean,open:bo
  </section><details className="activity-section"><summary>Task activity · latest {history.length}</summary>{history.map((e,i)=><div key={i}><strong>{eventLabel(e)}</strong><span>{new Date(e.createdAt).toLocaleString()}</span></div>)}<p className="help">Complete backups include the full task and comment history.</p></details><p className="task-id">Task ID: {task.id}</p>
  </>}
  </>}
- </DialogContent></Dialog><Dialog open={!!viewer} onOpenChange={v=>{if(!v)setViewer(null)}}><DialogContent className="image-viewer"><DialogHeader><DialogTitle>{viewer?.filename||'Image'}</DialogTitle><DialogDescription>Private task image</DialogDescription></DialogHeader>{viewer&&<><img src={attachmentPreviewPath(viewer)!} alt={viewer.filename}/><a className="resource-action" href={`/api/images?id=${encodeURIComponent(viewer.id)}`} download={viewer.filename}>Download original</a></>}</DialogContent></Dialog></>
+ </DialogContent></Dialog><Dialog open={!!viewer} onOpenChange={v=>{if(!v)setViewer(null)}}><DialogContent className="image-viewer"><DialogHeader><DialogTitle>{viewer?.filename||'Image'}</DialogTitle><DialogDescription>Private task image</DialogDescription></DialogHeader>{viewer&&<><img className={isSvgAttachment(viewer)?'svg-preview':undefined} src={attachmentPreviewPath(viewer)!} alt={viewer.filename}/><a className="resource-action" href={`/api/images?id=${encodeURIComponent(viewer.id)}`} download={viewer.filename}>Download original</a></>}</DialogContent></Dialog></>
 });
 TaskDetails.displayName='TaskDetails';
