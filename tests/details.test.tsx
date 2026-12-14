@@ -109,18 +109,72 @@ fireEvent.click(screen.getByRole('button',{name:'Load current revision, keep my 
 assert.equal((screen.getByLabelText('Checklist item 1') as HTMLInputElement).value,'My unsaved milk draft');assert.equal(checklistWrites.length,1);
 console.log('PASS editing conflict and explicit revision reload retain the unsaved checklist draft without automatic writes');
 
+const newItemField=()=>screen.getByLabelText('New checklist item') as HTMLTextAreaElement;
+const addButton=()=>screen.getByRole('button',{name:'Add'}) as HTMLButtonElement;
+resetChecklist();openChecklist();await screen.findByRole('checkbox',{name:'Milk'});
+const entry=newItemField();
+assert.equal(entry.maxLength,500);
+fireEvent.change(entry,{target:{value:'   '}});assert.equal(addButton().disabled,true);
+fireEvent.keyDown(entry,{key:'Enter'});assert.equal(checklistWrites.length,0);
+fireEvent.change(entry,{target:{value:'  First line\nSecond line  '}});
+window.confirm=()=>false;assert.equal(ref.current.canLeave(),false);
+assert.equal((screen.getByRole('button',{name:'Move to Trash'}) as HTMLButtonElement).disabled,true);
+assert.equal(fireEvent.keyDown(entry,{key:'Enter',shiftKey:true}),true);
+fireEvent.keyDown(entry,{key:'Enter',isComposing:true});assert.equal(checklistWrites.length,0);
+writeMode='hold';fireEvent.keyDown(entry,{key:'Enter'});await waitFor(()=>assert.ok(releaseWrite));
+assert.equal(addButton().disabled,true);assert.equal(entry.readOnly,true);
+fireEvent.submit(entry.form!);assert.equal(checklistWrites.length,1);
+await act(async()=>releaseWrite!());await screen.findByRole('checkbox',{name:/First line\s+Second line/});
+assert.equal(checklistWrites[0].action,'add');assert.equal(checklistWrites[0].expectedRevision,1);
+assert.deepEqual(savedTask.checklist,[itemA,itemB,{id:checklistWrites[0].itemId,text:'First line\nSecond line',checked:false}]);
+assert.equal(entry.value,'');assert.equal(document.activeElement,entry);assert.equal(ref.current.canLeave(),true);
+writeMode='normal';fireEvent.change(entry,{target:{value:'Another item'}});fireEvent.click(addButton());
+await screen.findByRole('checkbox',{name:'Another item'});
+assert.equal(checklistWrites[1].expectedRevision,2);assert.notEqual(checklistWrites[1].itemId,checklistWrites[0].itemId);
+assert.equal(document.activeElement,entry);assert.equal(screen.queryByRole('button',{name:'Save changes'}),null);
+console.log('PASS inline Enter and Add append in place, preserve focus and guard composition, empty, draft and duplicate submissions');
+
+for(const recover of ['Retry checklist change','Load current checklist']){
+ resetChecklist();openChecklist();await screen.findByRole('checkbox',{name:'Milk'});writeMode='lose-response';
+ fireEvent.change(newItemField(),{target:{value:'Bread'}});fireEvent.click(addButton());
+ await screen.findByText('Response was lost after saving');assert.equal(newItemField().value,'Bread');
+ fireEvent.click(screen.getByRole('button',{name:recover}));await screen.findByRole('checkbox',{name:'Bread'});
+ assert.equal(newItemField().value,'');assert.equal(savedTask.checklist.length,3);assert.equal(savedTask.revision,2);
+ if(recover.startsWith('Retry'))assert.deepEqual(checklistWrites[0],checklistWrites[1]);
+ else assert.equal(checklistWrites.length,1);
+}
+resetChecklist();openChecklist();await screen.findByRole('checkbox',{name:'Milk'});
+savedTask={...savedTask,revision:2,checklist:[itemA,itemB,otherItem]};
+fireEvent.change(newItemField(),{target:{value:'Bread'}});fireEvent.click(addButton());
+await screen.findByText('Checklist changed elsewhere. Reload before saving.');
+fireEvent.click(screen.getByRole('button',{name:'Load current checklist'}));await screen.findByRole('checkbox',{name:otherItem.text});
+assert.equal(newItemField().value,'Bread');assert.equal(checklistWrites.length,1);
+fireEvent.click(addButton());await screen.findByRole('checkbox',{name:'Bread'});
+assert.equal(savedTask.checklist[2].id,otherItem.id);assert.equal(checklistWrites[1].expectedRevision,2);
+console.log('PASS inline add retries and reloads reconcile saved IDs once and preserve unsaved text on conflicts');
+
+resetChecklist({...checklistTask,checklist:Array.from({length:99},(_,i)=>({id:crypto.randomUUID(),text:'Step '+i,checked:false}))});
+openChecklist();await screen.findByLabelText('New checklist item');
+fireEvent.change(newItemField(),{target:{value:'Last entry'}});fireEvent.click(addButton());
+await screen.findByText('Checklist full (100 items).');assert.equal(screen.queryByLabelText('New checklist item'),null);
+assert.equal(savedTask.checklist.length,100);
+console.log('PASS inline add respects the 100-item limit');
+
 resetChecklist();checklistView=openChecklist({canWrite:false});await screen.findByRole('checkbox',{name:'Milk'});
 assert.equal((screen.getByRole('checkbox',{name:'Milk'}) as HTMLInputElement).disabled,true);fireEvent.click(screen.getByRole('checkbox',{name:'Milk'}));assert.equal(checklistWrites.length,0);
-assert.equal(screen.queryByRole('button',{name:'Edit task'}),null);
+assert.equal(screen.queryByRole('button',{name:'Edit task'}),null);assert.equal(screen.queryByLabelText('New checklist item'),null);
 resetChecklist({...checklistTask,archived:true});checklistView=openChecklist();await screen.findByRole('checkbox',{name:'Milk'});
+assert.equal(screen.queryByLabelText('New checklist item'),null);
 assert.equal((screen.getByRole('checkbox',{name:'Milk'}) as HTMLInputElement).disabled,true);assert.equal((screen.getByRole('button',{name:'Edit task'}) as HTMLButtonElement).disabled,true);
 fireEvent.click(screen.getByRole('checkbox',{name:'Milk'}));assert.equal(checklistWrites.length,0);
 resetChecklist();checklistView=openChecklist();await screen.findByRole('checkbox',{name:'Milk'});
 fireEvent.change(screen.getByLabelText('Add a comment'),{target:{value:'Unsent comment'}});assert.equal((screen.getByRole('checkbox',{name:'Milk'}) as HTMLInputElement).disabled,true);
+assert.equal(newItemField().disabled,true);
 console.log('PASS read-only, archived and unsaved-comment guards prevent checklist autosaves');
 
 const legacyTask:any={...a};delete legacyTask.checklist;resetChecklist(legacyTask);checklistView=openChecklist();await screen.findByText('No items yet.');
-fireEvent.click(screen.getByRole('button',{name:'Add item'}));await screen.findByLabelText('Checklist item 1');assert.equal(screen.queryByText('Unsaved changes')!==null,true);
+fireEvent.change(newItemField(),{target:{value:'First item'}});fireEvent.click(addButton());await screen.findByRole('checkbox',{name:'First item'});
+assert.equal(checklistWrites[0].action,'add');assert.equal(savedTask.checklist.length,1);assert.equal(screen.queryByText('Unsaved changes'),null);
 resetChecklist();checklistView=openChecklist({taskId:null});await screen.findByText('Add an item to start your list.');
 fireEvent.change(screen.getByLabelText('Title'),{target:{value:'Weekend movies'}});fireEvent.click(screen.getByRole('button',{name:'Add item'}));
 fireEvent.change(screen.getByLabelText('Checklist item 1'),{target:{value:'Watch a documentary'}});fireEvent.click(screen.getByRole('button',{name:'Save changes'}));await screen.findByRole('checkbox',{name:'Watch a documentary'});

@@ -13,7 +13,7 @@ This repository contains application code and fictional fixtures only. It does n
 - Validated import preview, copy-only imports, portable JSON exports, and recovery snapshots
 - Shared browser/API/MCP operations, with storage-owner isolation and explicitly allowed collaborators
 - Owner-managed Google email access with view or edit permissions, verified identity pinning and revocation
-- Saved task checklists with stable item IDs, item-level MCP editing, and crossed-out completed items
+- Saved task checklists with stable item IDs, item-level MCP editing, and crossed-out completed items. Type below the last item and press Enter or tap **Add** to save. Shift+Enter adds a line break.
 - Spacious read-first task details with separate editing and unsaved-draft protection
 - Safe clickable source links, product cards and address/map cards without external preview fetching
 - Durable comments with independent revisions, recoverable removal, private original photo, PDF and generic file uploads (100 MiB each, resumable above 5 MiB; no board-wide attachment count or storage quota)
